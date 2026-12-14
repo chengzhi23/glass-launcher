@@ -9,6 +9,13 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
+import kotlinx.coroutines.Job
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -129,6 +136,7 @@ class HomeActions(
     val expandNotifications: () -> Unit,
     val pickWallpaper: () -> Unit,
     val resetWallpaper: () -> Unit,
+    val openUrl: (String) -> Unit,
 )
 
 /** One clock (0..1 over ENTRANCE_MS) that every element reads its own progress from. */
@@ -327,6 +335,65 @@ fun HomeScreen(
         }
         val libraryShown by remember { derivedStateOf { libraryProgress() > 0f } }
 
+        // ---- The news, left of the first page (like the iOS Today view) ----
+        // Not a pager page: page 0 stays the first home page. Pulling right past page 0 reaches it
+        // through the pager's leftover scroll; once open, the news screen takes the swipes itself.
+        val appContext = LocalContext.current.applicationContext
+        val news = remember { NewsRepository(appContext) }
+        val newsP = remember { mutableFloatStateOf(0f) }
+        val newsW = screen.width.toFloat().coerceAtLeast(1f)
+        val newsJob = remember { arrayOfNulls<Job>(1) }
+        val newsAllowed = rememberUpdatedState(!editing && drag == null && !searchOpen && !settingsOpen)
+        fun newsDrag(dx: Float) {
+            newsJob[0]?.cancel()
+            newsP.floatValue = (newsP.floatValue + dx / newsW).coerceIn(0f, 1f)
+        }
+        fun newsSettle(velocity: Float) {
+            val p = newsP.floatValue
+            val open = velocity > 600f || (velocity > -600f && p > 0.4f)
+            newsJob[0]?.cancel()
+            newsJob[0] = scope.launch {
+                animate(p, if (open) 1f else 0f, velocity / newsW, spring(dampingRatio = 0.9f, stiffness = 380f)) { v, _ ->
+                    newsP.floatValue = v.coerceIn(0f, 1f)
+                }
+            }
+        }
+        val newsShown by remember { derivedStateOf { newsP.floatValue > 0f } }
+        LaunchedEffect(newsShown) { if (newsShown) news.refresh() }
+        // Fetch the day's edition after 07:30 (Vietnam) while the launcher runs, so it is ready when
+        // swiped to. refresh() does nothing until a new edition is due, so these checks cost nothing.
+        LaunchedEffect(Unit) {
+            while (isActive) {
+                news.refresh()
+                delay(news.untilNextCheck())
+            }
+        }
+        val newsScroll = remember {
+            object : NestedScrollConnection {
+                // Open a little and dragging back: close it before the pager moves.
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                    if (newsP.floatValue <= 0f || available.x >= 0f) return Offset.Zero
+                    val before = newsP.floatValue
+                    newsDrag(available.x)
+                    return Offset((newsP.floatValue - before) * newsW, 0f)
+                }
+
+                // On the first page, a pull right the pager cannot use opens the news.
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                    if (source != NestedScrollSource.UserInput || available.x <= 0f) return Offset.Zero
+                    if (!newsAllowed.value || pager.currentPage != 0) return Offset.Zero
+                    newsDrag(available.x)
+                    return Offset(available.x, 0f)
+                }
+
+                override suspend fun onPreFling(available: Velocity): Velocity {
+                    if (newsP.floatValue <= 0f) return Velocity.Zero
+                    newsSettle(available.x)
+                    return available
+                }
+            }
+        }
+
         LaunchedEffect(homeIntent) {
             if (homeIntent.id == 0) return@LaunchedEffect
             askApp = null
@@ -334,6 +401,7 @@ fun HomeScreen(
             settingsOpen = false
             if (searchOpen) closeSearch()
             editing = false
+            if (newsP.floatValue > 0f) newsSettle(-1000f)
             // Back from an app: stay on the page that holds its icon, like One UI. Home again: page 1.
             if (homeIntent.alreadyHome) pager.animateScrollToPage(0)
         }
@@ -554,7 +622,7 @@ fun HomeScreen(
                         }
 
                         Column(Modifier.fillMaxSize()) {
-                            HorizontalPager(state = pager, modifier = Modifier.weight(1f), userScrollEnabled = drag == null) { page ->
+                            HorizontalPager(state = pager, modifier = Modifier.weight(1f).nestedScroll(newsScroll), userScrollEnabled = drag == null) { page ->
                                 Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = GRID_TOP, bottom = GRID_BOTTOM)) {
                                     val ch = if (page == 0) cellH0 else cellH
                                     if (page == 0 && widgetH > 0.dp) {
@@ -671,6 +739,17 @@ fun HomeScreen(
 
                 // The icon under the finger while dragging (above the search screen when it came from there).
                 if (!dragFromOverlay) drag?.let { FloatingIcon(it, settings.iconSize.dp) }
+            }
+
+            if (newsShown) {
+                NewsScreen(
+                    progress = { newsP.floatValue },
+                    repo = news,
+                    onOpen = actions.openUrl,
+                    onClose = { newsSettle(-1000f) },
+                    onSwipe = ::newsDrag,
+                    onSwipeEnd = ::newsSettle,
+                )
             }
 
             BackHandler(enabled = libraryShown && !dragFromOverlay) {

@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
+    <!-- The news screen: the daily digest and its article pictures. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Package visibility (Android 11+): apps in the grid and the default apps for the dock. -->
     <queries>

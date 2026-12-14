@@ -57,6 +57,11 @@ class MainActivity : ComponentActivity() {
                 pickWallpaper.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             },
             resetWallpaper = { wallpaper.reset() },
+            openUrl = { url ->
+                runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            },
         )
 
         setContent {

@@ -20,11 +20,15 @@ Launcher Android nhẹ (APK ~1 MB), phong cách kính mờ kiểu iOS/Cutefish.
 - **Tìm kiếm** (nút "Tìm kiếm" trên dock hoặc vuốt xuống, vuốt lên để về): nút giãn ra thành thanh tìm kiếm nằm ngay trên bàn phím, như iOS.
   Lướt sang trang khác thì nút tạm thành chấm trang. Phía sau chỉ còn hình nền mờ.
   Nhấn giữ một app trong tìm kiếm rồi kéo ra để đặt nó vào màn hình chính (kể cả app đã ẩn).
-- **Thư viện ứng dụng** (vuốt sang trái qua trang cuối, như iOS): app chia nhóm theo loại Android cung cấp
-  (Mạng xã hội, Tiện ích, Năng suất, Giải trí…), thêm Gợi ý và Mới thêm. Bấm góc 4 icon nhỏ để xem cả nhóm.
-  Bấm thanh trên cùng hoặc vuốt xuống để xem mọi app theo A–Z. Nhấn giữ rồi kéo app ra màn hình chính. Gõ không dấu vẫn ra ("may anh" ra "Máy ảnh"),
-  Enter mở kết quả đầu, tìm trên web.
+  Gõ không dấu vẫn ra ("may anh" ra "Máy ảnh"), Enter mở kết quả đầu, tìm trên web.
   Có thể đổi vuốt xuống thành mở thông báo.
+- **Thư viện ứng dụng** (vuốt sang trái qua trang cuối, như iOS): app chia nhóm theo loại Android cung cấp
+  (Mạng xã hội, Tiện ích, Năng suất, Giải trí…), thêm Gợi ý và Mới thêm. Bấm vào nhóm, các app bay ra như iOS.
+  Bấm thanh trên cùng hoặc vuốt xuống để xem mọi app theo A–Z. Nhấn giữ rồi kéo app ra màn hình chính.
+- **Bản Tin** (ở trang đầu, vuốt sang phải, như màn Hôm nay của iOS): bản tin hằng ngày từ
+  summarize.rootxploit.io.vn, chia mục, có tóm tắt AI, bấm bài để mở trong trình duyệt, ngôi sao để lưu đọc sau.
+  Tải mỗi ngày một lần sau 7:30 giờ Việt Nam; mất mạng thì hiện bản lần trước.
+  Đây là phần duy nhất dùng mạng (quyền Internet).
 
 ## Màn khóa: cách an toàn
 
@@ -61,6 +65,9 @@ Bản release được ký bằng khóa debug để tiện cài cho riêng bạn
 | `SettingsSheet.kt` | Màn Tùy chỉnh |
 | `Search.kt` | Màn tìm kiếm |
 | `AppLibrary.kt` | Thư viện ứng dụng |
+| `NewsScreen.kt` | Màn Bản Tin |
+| `NewsRepository.kt` | Tải, đọc và lưu bản tin, bài đã lưu |
+| `NetImage.kt` | Tải ảnh bài viết (giữ trong bộ nhớ) |
 | `Settings.kt` | Các cài đặt và nơi lưu |
 | `LayoutStore.kt` | Thứ tự app, dock, app đã ẩn, số lần mở |
 | `Ui.kt` | Hộp thoại, thông báo nhỏ, icon nét |
@@ -75,3 +82,8 @@ Bản release được ký bằng khóa debug để tiện cài cho riêng bạn
 ## Chưa có (bước sau)
 
 Thêm widget (nút +), thư mục, ngăn kéo app, widget thời tiết.
+
+## Giấy phép bên thứ ba
+
+Font chữ tiêu đề Bản Tin là UnifrakturMaguntia, dùng giấy phép SIL Open Font License 1.1
+(`licenses/UnifrakturMaguntia-OFL.txt`).
