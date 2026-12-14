@@ -615,25 +615,19 @@ fun HomeScreen(
                     }
                 }
 
-                // Edit mode bar: Done on the left, settings gear on the right.
+                // Edit mode bar: Done on the left, settings on the right. Flat capsules that fit in the
+                // space above the first row (GRID_TOP), so they never cover an app.
                 if (editing && !settingsOpen) {
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .windowInsetsPadding(WindowInsets.statusBars)
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                            .padding(start = 16.dp, end = 16.dp, top = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(
-                            Modifier
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.18f))
-                                .border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape)
-                                .clickable(role = Role.Button) { editing = false }
-                                .padding(horizontal = 18.dp, vertical = 10.dp)
-                        ) { BasicText("Xong", style = TextStyle(Color.White, 15.sp, FontWeight.SemiBold)) }
+                        FlatButton("Xong", bold = true) { editing = false }
                         Spacer(Modifier.weight(1f))
-                        GlassIconButton(Glyph.GEAR, "Tùy chỉnh", { settingsOpen = true })
+                        FlatButton("Tùy chỉnh", icon = Glyph.GEAR) { settingsOpen = true }
                     }
                 }
 
@@ -979,6 +973,25 @@ private fun SearchOrDots(
                 }
             }
         }
+    }
+}
+
+/** A low glass capsule for the edit mode bar: 28 dp tall, so it fits above the first row of apps. */
+@Composable
+private fun FlatButton(text: String, icon: String? = null, bold: Boolean = false, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .height(28.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.18f))
+            .border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape)
+            .clickable(role = Role.Button, onClickLabel = text, onClick = onClick)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (icon != null) StrokeIcon(icon, 15.dp, width = 2f)
+        BasicText(text, style = TextStyle(Color.White, 13.sp, if (bold) FontWeight.Bold else FontWeight.SemiBold))
     }
 }
 
