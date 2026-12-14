@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -48,18 +49,24 @@ class WallpaperLayer(
 val LocalWallpaper = staticCompositionLocalOf<WallpaperLayer?> { null }
 
 /** Tunable look of every glass panel, from the settings. */
-data class GlassStyle(val blur: Dp = 28.dp, val opacity: Float = 0.14f, val dim: Float = 0.12f)
+data class GlassStyle(
+    val blur: Dp = 28.dp,
+    val opacity: Float = 0.14f,
+    val dim: Float = 0.12f,
+    /** The wallpaper blurred once at [blur] (see WallpaperBlur.kt); null until ready. */
+    val blurred: ImageBitmap? = null,
+)
 
 val LocalGlassStyle = staticCompositionLocalOf { GlassStyle() }
 
 /** Extra scale so the parallax shift never shows an edge. */
-private const val BASE_SCALE = 1.08f
+internal const val BASE_SCALE = 1.08f
 
 /**
  * Draws the wallpaper as it appears on screen, shifted so that [origin] (this element's
  * position in the root) lines up. A glass panel uses this to blur exactly what is behind it.
  */
-fun DrawScope.drawWallpaper(layer: WallpaperLayer, origin: Offset) {
+fun DrawScope.drawWallpaper(layer: WallpaperLayer, origin: Offset, image: ImageBitmap = layer.bitmap) {
     val sw = layer.screen.width.toFloat()
     val sh = layer.screen.height.toFloat()
     val bw = layer.bitmap.width
@@ -71,8 +78,10 @@ fun DrawScope.drawWallpaper(layer: WallpaperLayer, origin: Offset) {
     val t = layer.tilt.value
     val left = (sw - dw) / 2f + t.x * shift - origin.x
     val top = (sh - dh) / 2f + t.y * shift - origin.y
+    // [image] may be a smaller (pre-blurred) copy: it is stretched over the same rectangle.
     drawImage(
-        image = layer.bitmap,
+        image = image,
+        srcSize = IntSize(image.width, image.height),
         dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
         dstSize = IntSize(dw.roundToInt(), dh.roundToInt()),
         filterQuality = FilterQuality.Low,
@@ -81,19 +90,26 @@ fun DrawScope.drawWallpaper(layer: WallpaperLayer, origin: Offset) {
 
 /** Full-screen wallpaper with an optional (animated) blur and a light dim for icon legibility. */
 @Composable
-fun WallpaperView(layer: WallpaperLayer, blurPx: () -> Float) {
+fun WallpaperView(
+    layer: WallpaperLayer,
+    /** The wallpaper blurred once at [steadyPx]: used instead of a live blur when the blur is at that radius. */
+    steady: ImageBitmap? = null,
+    steadyPx: Float = 0f,
+    blurPx: () -> Float,
+) {
     val dim = LocalGlassStyle.current.dim
+    fun useSteady(r: Float) = steady != null && steadyPx >= 0.5f && abs(r - steadyPx) < 0.5f
     Box(
         Modifier
             .fillMaxSize()
             .graphicsLayer {
                 if (CanBlur) {
                     val r = blurPx()
-                    renderEffect = if (r > 0.5f) BlurEffect(r, r, TileMode.Clamp) else null
+                    renderEffect = if (r > 0.5f && !useSteady(r)) BlurEffect(r, r, TileMode.Clamp) else null
                 }
             }
             .drawBehind {
-                drawWallpaper(layer, Offset.Zero)
+                drawWallpaper(layer, Offset.Zero, if (useSteady(blurPx())) steady!! else layer.bitmap)
                 if (dim > 0f) drawRect(Color.Black.copy(alpha = dim))
             }
     )
@@ -117,17 +133,22 @@ fun Glass(
             .clip(shape)
     ) {
         if (layer != null) {
+            val blurred = style.blurred
             Box(
                 Modifier
                     .matchParentSize()
-                    .then(if (CanBlur && style.blur > 0.dp) Modifier.blur(style.blur, BlurredEdgeTreatment.Rectangle) else Modifier)
-                    .drawBehind { drawWallpaper(layer, origin.value) }
+                    .then(
+                        // The pre-blurred wallpaper needs no live blur; until it's ready, blur on the GPU.
+                        if (blurred == null && CanBlur && style.blur > 0.dp) Modifier.blur(style.blur, BlurredEdgeTreatment.Rectangle)
+                        else Modifier
+                    )
+                    .drawBehind { drawWallpaper(layer, origin.value, blurred ?: layer.bitmap) }
             )
         }
         Box(
             Modifier
                 .matchParentSize()
-                .background(tint ?: Color.White.copy(alpha = if (CanBlur) style.opacity else (style.opacity + 0.10f).coerceAtMost(0.5f)))
+                .background(tint ?: Color.White.copy(alpha = if (CanBlur || style.blurred != null) style.opacity else (style.opacity + 0.10f).coerceAtMost(0.5f)))
                 .border(1.dp, Color.White.copy(alpha = 0.28f), shape)
         )
         content()

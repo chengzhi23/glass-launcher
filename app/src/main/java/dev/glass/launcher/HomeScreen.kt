@@ -304,7 +304,10 @@ fun HomeScreen(
         val layer = remember(wallpaper, screen) {
             wallpaper?.let { WallpaperLayer(it, screen, tilt) { 1.15f - 0.15f * clock.wall } }
         }
-        val glassStyle = GlassStyle(settings.blur.dp, settings.glassOpacity / 100f, settings.dim / 100f)
+        val glassBlurred by rememberBlurredWallpaper(wallpaper, screen, with(density) { settings.blur.dp.toPx() })
+        val wallBlurPx = with(density) { settings.wallBlur.dp.toPx() }
+        val wallBlurred by rememberBlurredWallpaper(wallpaper, screen, wallBlurPx)
+        val glassStyle = GlassStyle(settings.blur.dp, settings.glassOpacity / 100f, settings.dim / 100f, glassBlurred)
         val preview by animateFloatAsState(if (settingsOpen) PREVIEW_SCALE else 1f, tween(360), label = "preview")
 
         val pagerPageCount = remember { mutableStateOf(1) }
@@ -445,12 +448,12 @@ fun HomeScreen(
             ) {
                 if (layer != null) {
                     // Behind search only the wallpaper stays, blurred.
-                    WallpaperView(layer) {
+                    WallpaperView(layer, steady = wallBlurred, steadyPx = wallBlurPx, blurPx = {
                         with(density) {
                             // The user's own wallpaper blur, unless the entrance or search blurs it more.
-                            maxOf(settings.wallBlur.dp.toPx(), 22.dp.toPx() * (1f - clock.wall), 26.dp.toPx() * search.value)
+                            maxOf(wallBlurPx, 22.dp.toPx() * (1f - clock.wall), 26.dp.toPx() * search.value)
                         }
-                    }
+                    })
                 }
 
                 Column(

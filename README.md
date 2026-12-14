@@ -7,7 +7,8 @@ Launcher Android nhẹ (APK ~1 MB), phong cách kính mờ kiểu iOS/Cutefish.
 ## Có gì
 
 - Màn hình chính: widget đồng hồ, lưới icon theo cài đặt, nhiều trang, dock kính mờ với các app mặc định (Điện thoại, Tin nhắn, Trình duyệt, Máy ảnh).
-- Kính mờ thật (blur trên GPU bằng `RenderEffect`) từ Android 12. Máy cũ hơn thì dùng lớp mờ trong suốt.
+- Kính mờ thật trên mọi máy Android 8 trở lên: hình nền được làm mờ sẵn một lần ở độ phân giải thấp (như iOS), nên nghiêng máy không phải làm mờ lại.
+  Hình nền đứng yên thì không vẽ lại gì.
 - Hiệu ứng vào màn hình chính sau khi mở khóa: hình nền nét lại và thu về, icon bay vào theo kiểu sóng (đúng thông số trên canvas).
 - Hình nền nghiêng theo máy (parallax). Cảm biến chỉ chạy khi đang ở màn hình chính.
 - Icon mọi app được cắt về cùng một kiểu bo góc.
@@ -59,6 +60,7 @@ Bản release được ký bằng khóa debug để tiện cài cho riêng bạn
 | `LayoutStore.kt` | Thứ tự app, dock, app đã ẩn, số lần mở |
 | `Ui.kt` | Hộp thoại, thông báo nhỏ, icon nét |
 | `Glass.kt` | Vẽ hình nền và tấm kính mờ |
+| `WallpaperBlur.kt` | Làm mờ sẵn hình nền cho kính |
 | `EntranceController.kt` | Nghe tắt màn hình và mở khóa |
 | `AppRepository.kt` | Danh sách app, dock mặc định, mở app |
 | `IconShaper.kt` | Cắt icon về cùng kiểu bo góc |
