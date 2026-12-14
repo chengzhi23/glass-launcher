@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -57,6 +59,12 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.text.Normalizer
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -126,8 +134,11 @@ fun SearchOverlay(
     onClose: () -> Unit,
     onPull: (Float) -> Unit,
     onRelease: () -> Unit,
+    /** Where the home screen's "Tìm kiếm" button is (root coordinates), or null when it isn't shown. */
+    morphFrom: () -> Rect? = { null },
 ) {
     var query by remember { mutableStateOf("") }
+    val barSlot = remember { mutableStateOf<Rect?>(null) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -187,64 +198,13 @@ fun SearchOverlay(
             .draggable(dragState, Orientation.Vertical, enabled = open, onDragStopped = { release() })
             .drawBehind { drawRect(Color(0xFF080C1C).copy(alpha = 0.42f * progress().coerceIn(0f, 1f))) }
     ) {
-        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).imePadding()) {
-            // Search bar slides down and fades in with the pull.
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 12.dp, top = 12.dp)
-                    .graphicsLayer {
-                        val p = progress().coerceIn(0f, 1f)
-                        alpha = p
-                        translationY = -36.dp.toPx() * (1f - p)
-                    },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(
-                    Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color.White.copy(alpha = 0.16f))
-                        .border(1.dp, Color.White.copy(alpha = 0.26f), RoundedCornerShape(16.dp))
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    StrokeIcon(Glyph.SEARCH, 20.dp, Muted, 2f)
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (query.isEmpty()) BasicText("Tìm kiếm", style = TextStyle(Color.White.copy(alpha = 0.6f), 17.sp))
-                        BasicTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            singleLine = true,
-                            enabled = open,
-                            textStyle = TextStyle(Color.White, 17.sp),
-                            cursorBrush = SolidColor(Color.White),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = {
-                                val top = hits.firstOrNull()
-                                if (top != null) launch(top.app) else if (query.isNotBlank()) onWebSearch(query.trim())
-                            }),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(focus)
-                                .semantics { contentDescription = "Tìm app" },
-                        )
-                    }
-                }
-                Box(
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .clickable(enabled = open, role = Role.Button, onClick = onClose)
-                        .padding(horizontal = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    BasicText("Hủy", style = TextStyle(Color.White, 16.sp, FontWeight.Medium))
-                }
-            }
-
+        Column(
+            Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.statusBars)
+                // Keyboard up: the bar sits on it. Keyboard down: above the navigation bar.
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+        ) {
             if (open) {
                 Column(
                     Modifier
@@ -257,7 +217,7 @@ fun SearchOverlay(
                         }
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp)
-                        .padding(top = 20.dp, bottom = 24.dp),
+                        .padding(top = 20.dp, bottom = 12.dp),
                 ) {
                     if (query.isBlank()) {
                         SectionLabel("GỢI Ý")
@@ -349,10 +309,126 @@ fun SearchOverlay(
                         }
                     }
                 }
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            // Like iOS: the bar sits at the bottom, right on top of the keyboard. It grows out of the
+            // home screen's "Tìm kiếm" button and shrinks back into it on close; with no button to
+            // grow from (page dots showing), it rises and fades in instead.
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)
+                    .graphicsLayer {
+                        if (morphFrom() == null) {
+                            val p = progress().coerceIn(0f, 1f)
+                            alpha = p
+                            translationY = 36.dp.toPx() * (1f - p)
+                        }
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .onGloballyPositioned { barSlot.value = it.boundsInRoot() }
+                ) {
+                    Box(
+                        Modifier
+                            // Read in the layout phase: no recomposition per frame.
+                            .layout { measurable, constraints ->
+                                val w = constraints.maxWidth
+                                val h = constraints.maxHeight
+                                val from = morphFrom()
+                                val to = barSlot.value
+                                val placeable: androidx.compose.ui.layout.Placeable
+                                var x = 0
+                                var y = 0
+                                if (from == null || to == null) {
+                                    placeable = measurable.measure(Constraints.fixed(w, h))
+                                } else {
+                                    val p = morphEase(progress().coerceIn(0f, 1f))
+                                    val mw = mix(from.width, w.toFloat(), p).toInt().coerceAtLeast(1)
+                                    val mh = mix(from.height, h.toFloat(), p).toInt().coerceAtLeast(1)
+                                    x = mix(from.left - to.left, 0f, p).toInt()
+                                    y = mix(from.top - to.top, 0f, p).toInt()
+                                    placeable = measurable.measure(Constraints.fixed(mw, mh))
+                                }
+                                layout(w, h) { placeable.place(x, y) }
+                            }
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .border(1.dp, Color.White.copy(alpha = 0.26f), RoundedCornerShape(50)),
+                    ) {
+                        // The button's own label, fading out as it grows.
+                        Row(
+                            Modifier
+                                .align(Alignment.Center)
+                                .graphicsLayer {
+                                    alpha = if (morphFrom() == null) 0f else (1f - 2.5f * progress()).coerceIn(0f, 1f)
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            StrokeIcon(Glyph.SEARCH, 14.dp, width = 2.4f)
+                            BasicText("Tìm kiếm", style = TextStyle(Color.White, 13.sp, FontWeight.SemiBold), maxLines = 1, softWrap = false)
+                        }
+                Row(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp)
+                        .graphicsLayer {
+                            alpha = if (morphFrom() == null) 1f else ((progress() - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    StrokeIcon(Glyph.SEARCH, 20.dp, Muted, 2f)
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (query.isEmpty()) BasicText("Tìm kiếm", style = TextStyle(Color.White.copy(alpha = 0.6f), 17.sp))
+                        BasicTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            singleLine = true,
+                            enabled = open,
+                            textStyle = TextStyle(Color.White, 17.sp),
+                            cursorBrush = SolidColor(Color.White),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = {
+                                val top = hits.firstOrNull()
+                                if (top != null) launch(top.app) else if (query.isNotBlank()) onWebSearch(query.trim())
+                            }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focus)
+                                .semantics { contentDescription = "Tìm app" },
+                        )
+                    }
+                }
+                    }
+                }
+                Box(
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .graphicsLayer { alpha = progress().coerceIn(0f, 1f) }
+                        .clickable(enabled = open, role = Role.Button, onClick = onClose)
+                        .padding(horizontal = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BasicText("Hủy", style = TextStyle(Color.White, 16.sp, FontWeight.Medium))
+                }
             }
         }
     }
 }
+
+private fun mix(a: Float, b: Float, t: Float) = a + (b - a) * t
+
+/** Ease-out with a touch of settle, so the button-to-bar growth feels springy like iOS. */
+private val morphEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
+private fun morphEase(t: Float) = morphEasing.transform(t)
 
 @Composable
 private fun SectionLabel(text: String, modifier: Modifier = Modifier) {

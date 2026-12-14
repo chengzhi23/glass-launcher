@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,6 +93,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
@@ -183,7 +186,7 @@ fun HomeScreen(
     wallpaper: ImageBitmap?,
     tilt: State<Offset>,
     entrance: Entrance,
-    homePresses: Int,
+    homeIntent: HomeIntent,
     actions: HomeActions,
 ) {
     val density = LocalDensity.current
@@ -199,6 +202,8 @@ fun HomeScreen(
     var drag by remember { mutableStateOf<Drag?>(null) }
     var searchOpen by remember { mutableStateOf(false) }
     val search = remember { Animatable(0f) }
+    /** The "Tìm kiếm" button above the dock, which the search bar grows out of; null while hidden. */
+    val searchPill = remember { mutableStateOf<Rect?>(null) }
     val geometry = remember { Geometry() }
     val jiggleTime = remember { mutableFloatStateOf(0f) }
 
@@ -298,14 +303,15 @@ fun HomeScreen(
         val pagerPageCount = remember { mutableStateOf(1) }
         val pager = rememberPagerState { pagerPageCount.value }
 
-        LaunchedEffect(homePresses) {
-            if (homePresses == 0) return@LaunchedEffect
+        LaunchedEffect(homeIntent) {
+            if (homeIntent.id == 0) return@LaunchedEffect
             askApp = null
             askWidget = false
             settingsOpen = false
             if (searchOpen) closeSearch()
             editing = false
-            pager.animateScrollToPage(0)
+            // Back from an app: stay on the page that holds its icon, like One UI. Home again: page 1.
+            if (homeIntent.alreadyHome) pager.animateScrollToPage(0)
         }
 
         val gestureState = rememberUpdatedState(
@@ -452,13 +458,13 @@ fun HomeScreen(
                         }
                 ) {
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                        val pageH = maxHeight - 16.dp
+                        val pageH = maxHeight - GRID_TOP - GRID_BOTTOM
                         val pageW = maxWidth - 28.dp
                         val widgetH = if (settings.widget != WidgetStyle.NONE) {
                             LauncherSettings.WIDGET_HEIGHTS[settings.widgetSize - 1].dp
                         } else 0.dp
                         val prefH = settings.iconSize.dp + (if (settings.showLabels) 34.dp else 16.dp) + 8.dp
-                        val gridH0 = pageH - widgetH
+                        val gridH0 = pageH - widgetH - if (widgetH > 0.dp) WIDGET_GAP else 0.dp
                         val rows = if (settings.rows == 0) max(1, floor(gridH0 / prefH).toInt()) else settings.rows
                         val cols = settings.columns
                         val perPage = rows * cols
@@ -500,10 +506,10 @@ fun HomeScreen(
 
                         Column(Modifier.fillMaxSize()) {
                             HorizontalPager(state = pager, modifier = Modifier.weight(1f), userScrollEnabled = drag == null) { page ->
-                                Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)) {
+                                Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = GRID_TOP, bottom = GRID_BOTTOM)) {
                                     val ch = if (page == 0) cellH0 else cellH
                                     if (page == 0 && widgetH > 0.dp) {
-                                        Box(Modifier.fillMaxWidth().height(widgetH).padding(8.dp)) {
+                                        Box(Modifier.fillMaxWidth().padding(bottom = WIDGET_GAP).height(widgetH).padding(8.dp)) {
                                             ClockWidget(
                                                 style = settings.widget,
                                                 compact = settings.widgetSize == 1,
@@ -546,7 +552,17 @@ fun HomeScreen(
                                     }
                                 }
                             }
-                            PageDots(count = pagerPageCount.value, current = pager.currentPage)
+                            SearchOrDots(
+                                count = pagerPageCount.value,
+                                pager = pager,
+                                forceDots = editing,
+                                hidden = { search.value > 0f },
+                                onBounds = { searchPill.value = it },
+                                onSearch = {
+                                    searchOpen = true
+                                    scope.launch { search.animateTo(1f, tween(260)) }
+                                },
+                            )
                         }
                     }
 
@@ -658,6 +674,7 @@ fun HomeScreen(
                         if (search.value < 0.5f) closeSearch()
                         else scope.launch { search.animateTo(1f, tween(220)) }
                     },
+                    morphFrom = { searchPill.value },
                 )
             }
 
@@ -867,27 +884,84 @@ private val LabelStyle = TextStyle(
     shadow = Shadow(Color.Black.copy(alpha = 0.45f), Offset(0f, 1f), 3f),
 )
 
+/**
+ * Above the dock, like iOS: a small glass "Tìm kiếm" button. While the pages are being swiped,
+ * the page dots take its place for a moment, then the button comes back.
+ */
 @Composable
-private fun PageDots(count: Int, current: Int) {
-    if (count < 2) {
-        Spacer(Modifier.height(19.dp))
-        return
+private fun SearchOrDots(
+    count: Int,
+    pager: PagerState,
+    forceDots: Boolean,
+    /** True while the search screen is up: the bar has taken the button's place. */
+    hidden: () -> Boolean,
+    onBounds: (Rect?) -> Unit,
+    onSearch: () -> Unit,
+) {
+    var swiping by remember { mutableStateOf(false) }
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.isScrollInProgress to pager.currentPage }.collectLatest { (scrolling, _) ->
+            if (scrolling) swiping = true
+            else if (swiping) {
+                delay(DOTS_LINGER_MS)
+                swiping = false
+            }
+        }
     }
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 6.dp),
-        horizontalArrangement = Arrangement.Center,
-    ) {
-        repeat(count) { i ->
-            Box(
-                Modifier
-                    .padding(horizontal = 4.dp)
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(if (i == current) Color.White else Color.White.copy(alpha = 0.4f))
-            )
+    val dots = count >= 2 && (swiping || forceDots)
+    val t by animateFloatAsState(if (dots) 1f else 0f, tween(220), label = "dots")
+    val showsButton = t < 0.5f
+    LaunchedEffect(showsButton) { if (!showsButton) onBounds(null) }
+
+    Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.Center) {
+        if (t < 1f) {
+            Glass(
+                shape = RoundedCornerShape(15.dp),
+                modifier = Modifier
+                    .graphicsLayer {
+                        alpha = if (hidden()) 0f else 1f - t
+                        val s = 1f - 0.08f * t
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .height(44.dp)
+                    .padding(vertical = 7.dp)
+                    // The visible capsule, which the search bar grows out of.
+                    .onGloballyPositioned { if (showsButton) onBounds(it.boundsInRoot()) }
+                    .clip(RoundedCornerShape(15.dp))
+                    .clickable(enabled = !dots, role = Role.Button, onClickLabel = "Tìm kiếm", onClick = onSearch),
+            ) {
+                Row(
+                    Modifier.fillMaxHeight().padding(start = 12.dp, end = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    StrokeIcon(Glyph.SEARCH, 14.dp, width = 2.4f)
+                    BasicText("Tìm kiếm", style = LabelStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold))
+                }
+            }
+        }
+        if (t > 0f) {
+            Row(
+                Modifier.graphicsLayer { alpha = t },
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                repeat(count) { i ->
+                    Box(
+                        Modifier
+                            .padding(horizontal = 4.dp)
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(if (i == pager.currentPage) Color.White else Color.White.copy(alpha = 0.4f))
+                    )
+                }
+            }
         }
     }
 }
+
+/** How long the page dots stay after a swipe ends, before the search button returns. */
+private const val DOTS_LINGER_MS = 1500L
 
 @Composable
 private fun ClockWidget(style: WidgetStyle, compact: Boolean, modifier: Modifier) {
@@ -949,3 +1023,14 @@ private fun ClockWidget(style: WidgetStyle, compact: Boolean, modifier: Modifier
         }
     }
 }
+
+/** A Home press. [alreadyHome] is false when it brings the launcher back from an app. */
+data class HomeIntent(val id: Int, val alreadyHome: Boolean)
+
+// Spacing of the app area, from the Home artboard on the design canvas.
+/** Below the status bar, above the widget (or the first row). */
+private val GRID_TOP = 20.dp
+/** Below the last row, above the page dots. */
+private val GRID_BOTTOM = 24.dp
+/** Extra space between the widget and the first row (the widget box already has 8 dp inside). */
+private val WIDGET_GAP = 20.dp

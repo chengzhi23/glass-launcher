@@ -11,7 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.lifecycleScope
 
 class MainActivity : ComponentActivity() {
@@ -21,7 +21,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var layout: LayoutStore
     private lateinit var tilt: TiltSensor
     private lateinit var entrance: EntranceController
-    private val homePresses = mutableIntStateOf(0)
+    private val homeIntent = mutableStateOf(HomeIntent(0, alreadyHome = false))
     private var resumed = false
 
     private val pickWallpaper =
@@ -69,7 +69,7 @@ class MainActivity : ComponentActivity() {
                 wallpaper = wallpaper.bitmap.value,
                 tilt = tilt.offset,
                 entrance = entrance.state.value,
-                homePresses = homePresses.intValue,
+                homeIntent = homeIntent.value,
                 actions = actions,
             )
         }
@@ -102,7 +102,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        homePresses.intValue++
+        // Same test as Launcher3: Home while the home screen is already in front (not coming back from an app).
+        val broughtToFront = intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT != 0
+        val alreadyHome = hasWindowFocus() && !broughtToFront
+        homeIntent.value = HomeIntent(homeIntent.value.id + 1, alreadyHome)
     }
 
     override fun onResume() {
