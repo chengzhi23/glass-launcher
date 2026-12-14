@@ -19,7 +19,10 @@ Launcher Android nhẹ (APK ~1 MB), phong cách kính mờ kiểu iOS/Cutefish.
   app đã ẩn, độ mờ và độ đục kính, làm tối và làm mờ hình nền, cử chỉ vuốt xuống, bật/tắt hiệu ứng.
 - **Tìm kiếm** (nút "Tìm kiếm" trên dock hoặc vuốt xuống, vuốt lên để về): nút giãn ra thành thanh tìm kiếm nằm ngay trên bàn phím, như iOS.
   Lướt sang trang khác thì nút tạm thành chấm trang. Phía sau chỉ còn hình nền mờ.
-  Nhấn giữ một app trong tìm kiếm rồi kéo ra để đặt nó vào màn hình chính (kể cả app đã ẩn). Gõ không dấu vẫn ra ("may anh" ra "Máy ảnh"),
+  Nhấn giữ một app trong tìm kiếm rồi kéo ra để đặt nó vào màn hình chính (kể cả app đã ẩn).
+- **Thư viện ứng dụng** (vuốt sang trái qua trang cuối, như iOS): app chia nhóm theo loại Android cung cấp
+  (Mạng xã hội, Tiện ích, Năng suất, Giải trí…), thêm Gợi ý và Mới thêm. Bấm góc 4 icon nhỏ để xem cả nhóm.
+  Bấm thanh trên cùng hoặc vuốt xuống để xem mọi app theo A–Z. Nhấn giữ rồi kéo app ra màn hình chính. Gõ không dấu vẫn ra ("may anh" ra "Máy ảnh"),
   Enter mở kết quả đầu, tìm trên web.
   Có thể đổi vuốt xuống thành mở thông báo.
 
@@ -57,6 +60,7 @@ Bản release được ký bằng khóa debug để tiện cài cho riêng bạn
 | `HomeScreen.kt` | Giao diện: trang icon, widget, dock, hiệu ứng vào, chế độ chỉnh, kéo thả |
 | `SettingsSheet.kt` | Màn Tùy chỉnh |
 | `Search.kt` | Màn tìm kiếm |
+| `AppLibrary.kt` | Thư viện ứng dụng |
 | `Settings.kt` | Các cài đặt và nơi lưu |
 | `LayoutStore.kt` | Thứ tự app, dock, app đã ẩn, số lần mở |
 | `Ui.kt` | Hộp thoại, thông báo nhỏ, icon nét |

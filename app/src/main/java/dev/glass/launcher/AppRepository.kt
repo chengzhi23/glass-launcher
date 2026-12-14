@@ -31,6 +31,10 @@ class AppEntry(
     val icon: ImageBitmap,
     /** System apps can be hidden but not uninstalled. */
     val system: Boolean,
+    /** ApplicationInfo.category (CATEGORY_GAME, CATEGORY_SOCIAL, …), or CATEGORY_UNDEFINED. */
+    val category: Int = ApplicationInfo.CATEGORY_UNDEFINED,
+    /** When the app was first installed (ms), for "Mới thêm" in the app library. */
+    val installed: Long = 0L,
 ) {
     val key: String = component.flattenToString()
     val packageName: String get() = component.packageName
@@ -81,6 +85,8 @@ class AppRepository(private val context: Context, private val scope: CoroutineSc
                     user = info.user,
                     icon = IconShaper.shape(info.getIcon(metrics.densityDpi), iconPx),
                     system = info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM != 0,
+                    category = info.applicationInfo.category,
+                    installed = info.firstInstallTime,
                 )
             }
             .sortedWith(compareBy(collator) { it.label })

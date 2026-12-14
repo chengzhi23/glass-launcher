@@ -51,6 +51,8 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -201,8 +203,8 @@ fun HomeScreen(
     var toast by remember { mutableStateOf<ToastMessage?>(null) }
     var drag by remember { mutableStateOf<Drag?>(null) }
     var searchOpen by remember { mutableStateOf(false) }
-    /** An app is being carried from the search screen to the home screen. */
-    var dragFromSearch by remember { mutableStateOf(false) }
+    /** An app is being carried from the search screen or the app library to the home screen. */
+    var dragFromOverlay by remember { mutableStateOf(false) }
     val search = remember { Animatable(0f) }
     /** The "Tìm kiếm" button above the dock, which the search bar grows out of; null while hidden. */
     val searchPill = remember { mutableStateOf<Rect?>(null) }
@@ -316,6 +318,14 @@ fun HomeScreen(
 
         val pagerPageCount = remember { mutableStateOf(1) }
         val pager = rememberPagerState { pagerPageCount.value }
+        /** The app library's page, one past the last home page; -1 while editing or dragging. */
+        val libraryPage = remember { mutableIntStateOf(-1) }
+        /** 0..1: how far the app library has slid in, straight from the pager's position. */
+        val libraryProgress = {
+            val lp = libraryPage.intValue
+            if (lp < 1) 0f else (pager.currentPage + pager.currentPageOffsetFraction - (lp - 1)).coerceIn(0f, 1f)
+        }
+        val libraryShown by remember { derivedStateOf { libraryProgress() > 0f } }
 
         LaunchedEffect(homeIntent) {
             if (homeIntent.id == 0) return@LaunchedEffect
@@ -492,7 +502,10 @@ fun HomeScreen(
 
                         val pages = shownGrid.chunked(perPage).ifEmpty { listOf(emptyList()) }
                         // While dragging, an empty page after the last lets you start a new one.
-                        pagerPageCount.value = pages.size + if (drag != null) 1 else 0
+                        // Past the last page: the app library (not while editing), or while dragging, an empty page.
+                        val withLibrary = drag == null && !editing
+                        pagerPageCount.value = pages.size + if (drag != null || withLibrary) 1 else 0
+                        libraryPage.intValue = if (withLibrary) pages.size else -1
 
                         SideEffect {
                             geometry.cols = cols
@@ -571,7 +584,7 @@ fun HomeScreen(
                                 }
                             }
                             SearchOrDots(
-                                count = pagerPageCount.value,
+                                count = pagerPageCount.value - if (libraryPage.intValue >= 0) 1 else 0,
                                 pager = pager,
                                 forceDots = editing,
                                 hidden = { search.value > 0f },
@@ -639,7 +652,47 @@ fun HomeScreen(
                 }
 
                 // The icon under the finger while dragging (above the search screen when it came from there).
-                if (!dragFromSearch) drag?.let { FloatingIcon(it, settings.iconSize.dp) }
+                if (!dragFromOverlay) drag?.let { FloatingIcon(it, settings.iconSize.dp) }
+            }
+
+            BackHandler(enabled = libraryShown && !dragFromOverlay) {
+                val lp = libraryPage.intValue
+                if (lp >= 1) scope.launch { pager.animateScrollToPage(lp - 1) }
+            }
+            if (libraryShown || dragFromOverlay) {
+                AppLibrary(
+                    progress = libraryProgress,
+                    apps = apps,
+                    launches = layout.launches.value,
+                    onLaunch = { app -> actions.launch(app, AndroidRect()) },
+                    // Swiping on the library drives the pager, so it slides back to the home pages.
+                    onSwipe = { d -> pager.dispatchRawDelta(-d) },
+                    onSwipeEnd = { v ->
+                        val lp = libraryPage.intValue
+                        if (lp >= 1) scope.launch {
+                            val back = v > 800f || (v > -800f && libraryProgress() < 0.5f)
+                            pager.animateScrollToPage(if (back) lp - 1 else lp)
+                        }
+                    },
+                    onPickUp = { app, p ->
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        val last = (libraryPage.intValue - 1).coerceAtLeast(0)
+                        dragFromOverlay = true
+                        editing = true
+                        drag = Drag(app, p, targetFor(p, app, last))
+                        // The library slides away; the gesture stays with it until the drop.
+                        scope.launch { pager.animateScrollToPage(last) }
+                    },
+                    onDragMove = { p ->
+                        drag = drag?.let { it.copy(pointer = p, target = targetFor(p, it.app, pager.currentPage)) }
+                    },
+                    onDrop = {
+                        if (dragFromOverlay) {
+                            commitDrag()
+                            dragFromOverlay = false
+                        }
+                    },
+                )
             }
 
             if (search.value > 0f || searchOpen) {
@@ -675,7 +728,7 @@ fun HomeScreen(
                     morphFrom = { searchPill.value },
                     onPickUp = { app, p ->
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        dragFromSearch = true
+                        dragFromOverlay = true
                         editing = true
                         drag = Drag(app, p, targetFor(p, app, pager.currentPage))
                         // Search fades out but stays open (and composed) until the drop: the gesture lives there.
@@ -685,15 +738,15 @@ fun HomeScreen(
                         drag = drag?.let { it.copy(pointer = p, target = targetFor(p, it.app, pager.currentPage)) }
                     },
                     onDrop = {
-                        if (dragFromSearch) {
+                        if (dragFromOverlay) {
                             commitDrag()
-                            dragFromSearch = false
+                            dragFromOverlay = false
                             closeSearch()
                         }
                     },
                 )
             }
-            if (dragFromSearch) drag?.let { FloatingIcon(it, settings.iconSize.dp) }
+            if (dragFromOverlay) drag?.let { FloatingIcon(it, settings.iconSize.dp) }
 
             toast?.let { t ->
                 GlassToast(
