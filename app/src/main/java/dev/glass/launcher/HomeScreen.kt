@@ -446,7 +446,10 @@ fun HomeScreen(
                 if (layer != null) {
                     // Behind search only the wallpaper stays, blurred.
                     WallpaperView(layer) {
-                        with(density) { 22.dp.toPx() * (1f - clock.wall) + 26.dp.toPx() * search.value }
+                        with(density) {
+                            // The user's own wallpaper blur, unless the entrance or search blurs it more.
+                            maxOf(settings.wallBlur.dp.toPx(), 22.dp.toPx() * (1f - clock.wall), 26.dp.toPx() * search.value)
+                        }
                     }
                 }
 

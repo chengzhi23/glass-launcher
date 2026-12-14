@@ -160,6 +160,15 @@ fun SettingsSheet(
                 Stepper("Làm tối hình nền", "${settings.dim}%", LauncherSettings.DIM, settings.dim, step = 4) {
                     onChange(settings.copy(dim = it))
                 }
+                Stepper(
+                    "Làm mờ hình nền",
+                    if (settings.wallBlur == 0) "Tắt" else "${settings.wallBlur}",
+                    LauncherSettings.WALL_BLUR,
+                    settings.wallBlur,
+                    step = 4,
+                ) {
+                    onChange(settings.copy(wallBlur = it))
+                }
                 Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Pill("Đổi hình nền", onPickWallpaper, Modifier.weight(1f))
                     Pill("Hình nền mặc định", onResetWallpaper, Modifier.weight(1f))

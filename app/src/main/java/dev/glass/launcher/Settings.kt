@@ -21,6 +21,8 @@ data class LauncherSettings(
     val blur: Int = 28,
     val glassOpacity: Int = 14,
     val dim: Int = 12,
+    /** Blur of the wallpaper itself on the home screen, in dp. 0 = sharp. */
+    val wallBlur: Int = 0,
     val swipeDown: SwipeDown = SwipeDown.SEARCH,
     val entrance: Boolean = true,
     val parallax: Boolean = true,
@@ -33,6 +35,7 @@ data class LauncherSettings(
         val BLUR = 0..48
         val GLASS_OPACITY = 5..40
         val DIM = 0..40
+        val WALL_BLUR = 0..40
 
         /** Widget heights in dp for small / medium / large. */
         val WIDGET_HEIGHTS = intArrayOf(96, 176, 256)
@@ -58,6 +61,7 @@ class SettingsStore(context: Context) {
             blur = int("blur", d.blur, LauncherSettings.BLUR),
             glassOpacity = int("glassOpacity", d.glassOpacity, LauncherSettings.GLASS_OPACITY),
             dim = int("dim", d.dim, LauncherSettings.DIM),
+            wallBlur = int("wallBlur", d.wallBlur, LauncherSettings.WALL_BLUR),
             swipeDown = enumOr(prefs.getString("swipeDown", null), d.swipeDown),
             entrance = prefs.getBoolean("entrance", d.entrance),
             parallax = prefs.getBoolean("parallax", d.parallax),
@@ -80,6 +84,7 @@ class SettingsStore(context: Context) {
             .putInt("blur", s.blur)
             .putInt("glassOpacity", s.glassOpacity)
             .putInt("dim", s.dim)
+            .putInt("wallBlur", s.wallBlur)
             .putString("swipeDown", s.swipeDown.name)
             .putBoolean("entrance", s.entrance)
             .putBoolean("parallax", s.parallax)
