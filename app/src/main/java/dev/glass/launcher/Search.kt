@@ -57,6 +57,15 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.text.Normalizer
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
 
 /**
  * Vietnamese-friendly folding: "may anh" matches "Máy ảnh", "dong ho" matches "Đồng hồ".
@@ -115,6 +124,8 @@ fun SearchOverlay(
     onLaunch: (AppEntry) -> Unit,
     onWebSearch: (String) -> Unit,
     onClose: () -> Unit,
+    onPull: (Float) -> Unit,
+    onRelease: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
@@ -131,6 +142,38 @@ fun SearchOverlay(
     }
 
     val hits = remember(query, apps) { search(apps, query) }
+
+    // Swipe up to go home. On the bar and empty space a plain drag does it; over the results the
+    // list scrolls first, and only the swipe left over at its end (or while already closing) closes.
+    val pull by rememberUpdatedState(onPull)
+    val release by rememberUpdatedState(onRelease)
+    val closing = { progress() < 1f }
+    fun pullBy(dy: Float) {
+        if (dy < 0f && !closing()) keyboard?.hide()
+        pull(dy)
+    }
+    val nested = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || !closing()) return Offset.Zero
+                pullBy(available.y)
+                return Offset(0f, available.y)
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || available.y >= 0f) return Offset.Zero
+                pullBy(available.y)
+                return Offset(0f, available.y)
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (!closing()) return Velocity.Zero
+                release()
+                return available
+            }
+        }
+    }
+    val dragState = rememberDraggableState { pullBy(it) }
     fun launch(app: AppEntry) {
         keyboard?.hide()
         onLaunch(app)
@@ -140,6 +183,8 @@ fun SearchOverlay(
         Modifier
             .fillMaxSize()
             // Read in the draw phase: no recomposition per frame while pulling.
+            .nestedScroll(nested)
+            .draggable(dragState, Orientation.Vertical, enabled = open, onDragStopped = { release() })
             .drawBehind { drawRect(Color(0xFF080C1C).copy(alpha = 0.42f * progress().coerceIn(0f, 1f))) }
     ) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).imePadding()) {
@@ -205,6 +250,11 @@ fun SearchOverlay(
                     Modifier
                         .fillMaxWidth()
                         .weight(1f)
+                        .graphicsLayer {
+                            val p = progress().coerceIn(0f, 1f)
+                            alpha = p
+                            translationY = -60.dp.toPx() * (1f - p)
+                        }
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp)
                         .padding(top = 20.dp, bottom = 24.dp),

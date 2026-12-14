@@ -61,7 +61,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
@@ -241,13 +240,7 @@ fun HomeScreen(
     val arrangement = remember(apps, defaultDock, layout.order.value, layout.dock.value, layout.hidden.value, settings.dock) {
         arrange(apps, defaultDock, layout.order.value, layout.dock.value, layout.hidden.value, settings.dock)
     }
-    val d = drag
-    val shownGrid = if (d == null) arrangement.grid else arrangement.grid.filter { it.key != d.app.key }.toMutableList().also {
-        if (d.target.slot == Slot.GRID) it.add(d.target.index.coerceIn(0, it.size), d.app)
-    }
-    val shownDock = if (d == null) arrangement.dock else arrangement.dock.filter { it.key != d.app.key }.toMutableList().also {
-        if (d.target.slot == Slot.DOCK) it.add(d.target.index.coerceIn(0, it.size), d.app)
-    }
+    val (shownGrid, shownDock) = place(arrangement, drag)
     val byKey = remember(apps) { apps.associateBy { it.key } }
     val hiddenApps = remember(apps, layout.hidden.value) { apps.filter { it.key in layout.hidden.value } }
 
@@ -270,12 +263,17 @@ fun HomeScreen(
     fun commitDrag() {
         val dd = drag ?: return
         drag = null
+        // Computed here from the final drop target, not from the last composition.
+        val (grid, dock) = place(arrangement, dd)
         val hidden = layout.hidden.value
-        val gridKeys = shownGrid.map { it.key } + layout.order.value.filter { it in hidden }
-        val dockKeys = if (settings.dock) shownDock.map { it.key } else (layout.dock.value ?: defaultDock)
+        val gridKeys = grid.map { it.key } + layout.order.value.filter { it in hidden }
+        val dockKeys = if (settings.dock) dock.map { it.key } else (layout.dock.value ?: defaultDock)
         layout.setArrangement(gridKeys, dockKeys)
         if (dd.target.slot == Slot.DOCK && dd.app.key in dockKeys) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
+
+    // The gesture handler below is created once; it reaches the current values through this.
+    val current = rememberUpdatedState(GestureFns(byKey, ::targetFor, ::commitDrag))
 
     // ---- Back and Home ----
     BackHandler(enabled = searchOpen || settingsOpen || editing || askApp != null || askWidget) {
@@ -381,7 +379,7 @@ fun HomeScreen(
                             val g = gestureState.value
                             if (g.blocked) return@awaitEachGesture
                             val hitKey = geometry.icons.entries.firstOrNull { it.value.contains(down.position) }?.key
-                            val hit = hitKey?.let { byKey[it] }
+                            val hit = hitKey?.let { current.value.byKey[it] }
 
                             if (!g.editing) {
                                 // Wait for a long press; give up on movement or release.
@@ -420,37 +418,37 @@ fun HomeScreen(
                                 if (!started && (c.position - down.position).getDistance() > slop) {
                                     started = true
                                     val page = gestureState.value.page
-                                    drag = Drag(hit, c.position, targetFor(c.position, hit, page))
+                                    drag = Drag(hit, c.position, current.value.target(c.position, hit, page))
                                 }
                                 if (started) {
                                     c.consume()
                                     val page = gestureState.value.page
-                                    drag = drag?.copy(pointer = c.position, target = targetFor(c.position, hit, page))
+                                    drag = drag?.copy(pointer = c.position, target = current.value.target(c.position, hit, page))
                                 }
                             }
-                            if (started) commitDrag()
+                            if (started) current.value.commit()
                         }
                     }
             ) {
                 if (layer != null) {
-                    WallpaperView(layer) { with(density) { 22.dp.toPx() } * (1f - clock.wall) }
+                    // Behind search only the wallpaper stays, blurred.
+                    WallpaperView(layer) {
+                        with(density) { 22.dp.toPx() * (1f - clock.wall) + 26.dp.toPx() * search.value }
+                    }
                 }
 
                 Column(
                     Modifier
                         .fillMaxSize()
                         .windowInsetsPadding(WindowInsets.systemBars)
-                        // Pulling search: the home screen sinks back and blurs.
+                        // Pulling search: icons, widget and dock sink back and fade out completely.
                         .graphicsLayer {
                             val p = search.value
                             val s = 1f - 0.05f * p
                             scaleX = s
                             scaleY = s
                             transformOrigin = TransformOrigin(0.5f, 0.3f)
-                            if (CanBlur) {
-                                val r = 26.dp.toPx() * p
-                                renderEffect = if (r > 0.5f) BlurEffect(r, r, TileMode.Clamp) else null
-                            }
+                            alpha = (1f - 1.4f * p).coerceIn(0f, 1f)
                         }
                 ) {
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -651,6 +649,15 @@ fun HomeScreen(
                         closeSearch()
                     },
                     onClose = { closeSearch() },
+                    // Swipe up on the search screen: follows the finger, closes past halfway (~70dp).
+                    onPull = { dy ->
+                        val full = with(density) { 140.dp.toPx() }
+                        scope.launch { search.snapTo((search.value + dy / full).coerceIn(0f, 1f)) }
+                    },
+                    onRelease = {
+                        if (search.value < 0.5f) closeSearch()
+                        else scope.launch { search.animateTo(1f, tween(220)) }
+                    },
                 )
             }
 
@@ -727,6 +734,22 @@ fun HomeScreen(
             }
         }
     }
+}
+
+private class GestureFns(
+    val byKey: Map<String, AppEntry>,
+    val target: (Offset, AppEntry, Int) -> DropTarget,
+    val commit: () -> Unit,
+)
+
+/** Grid and dock with the dragged app moved to its drop target. */
+private fun place(a: dev.glass.launcher.Arrangement, d: Drag?): Pair<List<AppEntry>, List<AppEntry>> {
+    if (d == null) return a.grid to a.dock
+    val grid = a.grid.filter { it.key != d.app.key }.toMutableList()
+    val dock = a.dock.filter { it.key != d.app.key }.toMutableList()
+    if (d.target.slot == Slot.GRID) grid.add(d.target.index.coerceIn(0, grid.size), d.app)
+    else dock.add(d.target.index.coerceIn(0, dock.size), d.app)
+    return grid to dock
 }
 
 private data class GestureInputs(val editing: Boolean, val blocked: Boolean, val page: Int)

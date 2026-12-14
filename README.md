@@ -16,7 +16,8 @@ Launcher Android nhẹ (APK ~1 MB), phong cách kính mờ kiểu iOS/Cutefish.
   Nút − trên app: ẩn khỏi màn hình chính hoặc gỡ cài đặt. Nút − trên widget để xóa widget. Có Hoàn tác.
 - **Tùy chỉnh** (răng cưa trong chế độ chỉnh): số cột và số hàng app, cỡ icon, tên app, kiểu và cỡ widget, dock,
   app đã ẩn, độ mờ và độ đục kính, làm tối hình nền, cử chỉ vuốt xuống, bật/tắt hiệu ứng.
-- **Tìm kiếm** (vuốt xuống): gõ không dấu vẫn ra ("may anh" ra "Máy ảnh"), Enter mở kết quả đầu, tìm trên web.
+- **Tìm kiếm** (vuốt xuống, vuốt lên để về): phía sau chỉ còn hình nền mờ. Gõ không dấu vẫn ra ("may anh" ra "Máy ảnh"),
+  Enter mở kết quả đầu, tìm trên web.
   Có thể đổi vuốt xuống thành mở thông báo.
 
 ## Màn khóa: cách an toàn
