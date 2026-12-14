@@ -35,6 +35,11 @@ class LayoutStore(context: Context) {
         put("dock", dock)
     }
 
+    fun setOrder(grid: List<String>) {
+        order.value = grid
+        put("order", grid)
+    }
+
     fun hide(key: String) {
         hidden.value = hidden.value + key
         put("hidden", hidden.value)
@@ -52,8 +57,15 @@ class LayoutStore(context: Context) {
     }
 }
 
-/** The grid and dock as shown, from all installed apps plus the saved layout. */
-data class Arrangement(val grid: List<AppEntry>, val dock: List<AppEntry>)
+/** An empty grid slot in the saved order. */
+const val HOLE = "_"
+
+/**
+ * The grid and dock as shown, from all installed apps plus the saved layout.
+ * [grid] has null for an empty slot: removing or hiding an app leaves its place empty, like One UI,
+ * instead of shifting every app after it. [slots] is the order to save: saved order plus new apps.
+ */
+data class Arrangement(val grid: List<AppEntry?>, val dock: List<AppEntry>, val slots: List<String>)
 
 fun arrange(
     all: List<AppEntry>,
@@ -65,12 +77,16 @@ fun arrange(
 ): Arrangement {
     val byKey = all.associateBy { it.key }
     val dockKeys = (savedDock ?: defaultDock).filter { it in byKey && it !in hidden }.take(4)
-    // Saved order first, then apps installed since, in name order.
-    val known = order.filter { it in byKey }
-    val fresh = all.map { it.key }.filter { it !in known }
-    val gridKeys = (known + fresh).filter { it !in hidden && (!dockEnabled || it !in dockKeys) }
+    // Saved order first (keys of apps since removed stay as empty slots), then apps installed since.
+    val saved = order.toSet()
+    val slots = order + all.map { it.key }.filter { it !in saved }
+    val grid = slots
+        .filter { !dockEnabled || it !in dockKeys }
+        .map { key -> byKey[key]?.takeIf { key !in hidden } }
+        .dropLastWhile { it == null }
     return Arrangement(
-        grid = gridKeys.mapNotNull { byKey[it] },
+        grid = grid,
         dock = if (dockEnabled) dockKeys.mapNotNull { byKey[it] } else emptyList(),
+        slots = slots,
     )
 }

@@ -246,6 +246,13 @@ fun HomeScreen(
         arrange(apps, defaultDock, layout.order.value, layout.dock.value, layout.hidden.value, settings.dock)
     }
     val (shownGrid, shownDock) = place(arrangement, drag)
+    // Save apps installed since the last save at the end of the order, so that removing an app later
+    // leaves an empty slot instead of moving the rest.
+    LaunchedEffect(arrangement.slots) {
+        if (apps.isNotEmpty() && arrangement.slots != layout.order.value) {
+            layout.setOrder(arrangement.slots)
+        }
+    }
     val byKey = remember(apps) { apps.associateBy { it.key } }
     val hiddenApps = remember(apps, layout.hidden.value) { apps.filter { it.key in layout.hidden.value } }
 
@@ -261,7 +268,7 @@ fun HomeScreen(
         val ch = if (page == 0) g.cellH0 else g.cellH
         val col = floor((p.x - origin.x) / g.cellW).toInt().coerceIn(0, g.cols - 1)
         val row = floor((p.y - origin.y) / ch).toInt().coerceIn(0, g.rows - 1)
-        val others = arrangement.grid.count { it.key != app.key }
+        val others = arrangement.grid.count { it?.key != app.key }
         return DropTarget(Slot.GRID, (page * g.cols * g.rows + row * g.cols + col).coerceIn(0, others))
     }
 
@@ -271,7 +278,7 @@ fun HomeScreen(
         // Computed here from the final drop target, not from the last composition.
         val (grid, dock) = place(arrangement, dd)
         val hidden = layout.hidden.value
-        val gridKeys = grid.map { it.key } + layout.order.value.filter { it in hidden }
+        val gridKeys = grid.map { it?.key ?: HOLE }.let { keys -> keys + layout.order.value.filter { it in hidden && it !in keys } }
         val dockKeys = if (settings.dock) dock.map { it.key } else (layout.dock.value ?: defaultDock)
         layout.setArrangement(gridKeys, dockKeys)
         if (dd.target.slot == Slot.DOCK && dd.app.key in dockKeys) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -653,7 +660,7 @@ fun HomeScreen(
                     suggestions = remember(apps, layout.launches.value, arrangement) {
                         val counts = layout.launches.value
                         val used = apps.filter { (counts[it.key] ?: 0) > 0 }.sortedByDescending { counts[it.key] ?: 0 }
-                        (used + arrangement.dock + arrangement.grid).distinctBy { it.key }.take(8)
+                        (used + arrangement.dock + arrangement.grid.filterNotNull()).distinctBy { it.key }.take(8)
                     },
                     onLaunch = { app ->
                         val c = geometry.icons[app.key]
@@ -761,13 +768,18 @@ private class GestureFns(
 )
 
 /** Grid and dock with the dragged app moved to its drop target. */
-private fun place(a: dev.glass.launcher.Arrangement, d: Drag?): Pair<List<AppEntry>, List<AppEntry>> {
+private fun place(a: dev.glass.launcher.Arrangement, d: Drag?): Pair<List<AppEntry?>, List<AppEntry>> {
     if (d == null) return a.grid to a.dock
-    val grid = a.grid.filter { it.key != d.app.key }.toMutableList()
+    val grid = a.grid.filter { it?.key != d.app.key }.toMutableList()
     val dock = a.dock.filter { it.key != d.app.key }.toMutableList()
-    if (d.target.slot == Slot.GRID) grid.add(d.target.index.coerceIn(0, grid.size), d.app)
-    else dock.add(d.target.index.coerceIn(0, dock.size), d.app)
-    return grid to dock
+    if (d.target.slot == Slot.GRID) {
+        val at = d.target.index.coerceIn(0, grid.size)
+        // Dropped on an empty slot: fill it, nothing else moves.
+        if (at < grid.size && grid[at] == null) grid[at] = d.app else grid.add(at, d.app)
+    } else {
+        dock.add(d.target.index.coerceIn(0, dock.size), d.app)
+    }
+    return grid.dropLastWhile { it == null } to dock
 }
 
 private data class GestureInputs(val editing: Boolean, val blocked: Boolean, val page: Int)
@@ -778,17 +790,20 @@ private val AutoRows = mutableStateOf(4)
 /** Fixed-cell grid. One parent for all items, so key() keeps each icon across reorders. */
 @Composable
 private fun AppGrid(
-    apps: List<AppEntry>,
+    /** One entry per slot; null is an empty slot. */
+    apps: List<AppEntry?>,
     cols: Int,
     cellW: Dp,
     cellH: Dp,
     modifier: Modifier,
     item: @Composable (Int, AppEntry) -> Unit,
 ) {
+    val slots = apps.indices.filter { apps[it] != null }
     Layout(
         modifier = modifier,
         content = {
-            apps.forEachIndexed { i, app ->
+            slots.forEach { i ->
+                val app = apps[i]!!
                 key(app.key) {
                     Box(Modifier.animatePlacement(), contentAlignment = Alignment.Center) { item(i, app) }
                 }
@@ -798,9 +813,12 @@ private fun AppGrid(
         val w = cellW.roundToPx()
         val h = cellH.roundToPx()
         val placeables = measurables.map { it.measure(Constraints.fixed(w, h)) }
-        val rows = (placeables.size + cols - 1) / cols
+        val rows = (apps.size + cols - 1) / cols
         layout(constraints.maxWidth, rows * h) {
-            placeables.forEachIndexed { i, p -> p.place((i % cols) * w, (i / cols) * h) }
+            placeables.forEachIndexed { n, p ->
+                val i = slots[n]
+                p.place((i % cols) * w, (i / cols) * h)
+            }
         }
     }
 }
