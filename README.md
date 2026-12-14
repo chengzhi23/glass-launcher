@@ -13,7 +13,7 @@ Launcher Android nhẹ (APK ~1 MB), phong cách kính mờ kiểu iOS/Cutefish.
 - Hình nền nghiêng theo máy (parallax). Cảm biến chỉ chạy khi đang ở màn hình chính.
 - Icon mọi app được cắt về cùng một kiểu bo góc.
 - Mở app có hiệu ứng phóng to từ icon.
-- **Chế độ chỉnh** (nhấn giữ app hoặc chỗ trống): icon rung, kéo thả sắp xếp kể cả dock (tối đa 4), giữ ở mép màn hình để sang trang.
+- **Chế độ chỉnh** (nhấn giữ app hoặc chỗ trống): icon rung, kéo thả tự do vào ô bất kỳ kể cả dock (tối đa 4); ô cũ để trống, các app khác không dồn, giữ ở mép màn hình để sang trang.
   Nút − trên app: ẩn khỏi màn hình chính hoặc gỡ cài đặt. Nút − trên widget để xóa widget. Có Hoàn tác.
 - **Tùy chỉnh** (răng cưa trong chế độ chỉnh): số cột và số hàng app, cỡ icon, tên app, kiểu và cỡ widget, dock,
   app đã ẩn, độ mờ và độ đục kính, làm tối và làm mờ hình nền, cử chỉ vuốt xuống, bật/tắt hiệu ứng.

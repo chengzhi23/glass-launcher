@@ -270,8 +270,8 @@ fun HomeScreen(
         val ch = if (page == 0) g.cellH0 else g.cellH
         val col = floor((p.x - origin.x) / g.cellW).toInt().coerceIn(0, g.cols - 1)
         val row = floor((p.y - origin.y) / ch).toInt().coerceIn(0, g.rows - 1)
-        val others = arrangement.grid.count { it?.key != app.key }
-        return DropTarget(Slot.GRID, (page * g.cols * g.rows + row * g.cols + col).coerceIn(0, others))
+        // Any cell, also empty ones after the last app: the grid is padded with empty slots to reach it.
+        return DropTarget(Slot.GRID, page * g.cols * g.rows + row * g.cols + col)
     }
 
     fun commitDrag() {
@@ -777,14 +777,29 @@ private class GestureFns(
 )
 
 /** Grid and dock with the dragged app moved to its drop target. */
+/**
+ * The grid and dock with [d]'s app moved to its drop target. Free placement, like One UI:
+ * the app's old cell is left empty (nothing closes up behind it), an empty target cell just takes
+ * it, and an occupied one pushes the apps from there along only as far as the next empty cell.
+ */
 private fun place(a: dev.glass.launcher.Arrangement, d: Drag?): Pair<List<AppEntry?>, List<AppEntry>> {
     if (d == null) return a.grid to a.dock
-    val grid = a.grid.filter { it?.key != d.app.key }.toMutableList()
+    val grid = a.grid.map { if (it?.key == d.app.key) null else it }.toMutableList()
     val dock = a.dock.filter { it.key != d.app.key }.toMutableList()
     if (d.target.slot == Slot.GRID) {
-        val at = d.target.index.coerceIn(0, grid.size)
-        // Dropped on an empty slot: fill it, nothing else moves.
-        if (at < grid.size && grid[at] == null) grid[at] = d.app else grid.add(at, d.app)
+        val at = d.target.index.coerceAtLeast(0)
+        while (grid.size <= at) grid.add(null)
+        if (grid[at] == null) {
+            grid[at] = d.app
+        } else {
+            val hole = (at + 1 until grid.size).firstOrNull { grid[it] == null }
+            if (hole != null) {
+                for (i in hole downTo at + 1) grid[i] = grid[i - 1]
+                grid[at] = d.app
+            } else {
+                grid.add(at, d.app)
+            }
+        }
     } else {
         dock.add(d.target.index.coerceIn(0, dock.size), d.app)
     }
