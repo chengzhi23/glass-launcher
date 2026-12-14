@@ -37,7 +37,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.util.lerp
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +56,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -159,10 +170,32 @@ fun AppLibrary(
 ) {
     val groups = remember(apps, launches) { groupApps(apps, launches) }
     var expanded by remember { mutableStateOf<AppGroup?>(null) }
+    // Opening a group zooms its sheet out of the tile (and back in on close), like iOS.
+    val tiles = remember { mutableMapOf<String, Rect>() }
+    val zoom = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    fun expand(g: AppGroup) {
+        expanded = g
+        scope.launch { zoom.snapTo(0f); zoom.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 420f)) }
+    }
+    fun collapse() {
+        scope.launch {
+            zoom.animateTo(0f, tween(260))
+            expanded = null
+        }
+    }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val field = remember { FocusRequester() }
+    // The A–Z list opens with the keyboard up, however it was opened (tap or swipe down), like search.
+    LaunchedEffect(searching) {
+        if (searching) {
+            field.requestFocus()
+            keyboard?.show()
+        }
+    }
     val layer = LocalWallpaper.current
     val glass = LocalGlassStyle.current
 
@@ -180,7 +213,7 @@ fun AppLibrary(
     }
 
     BackHandler(enabled = expanded != null || searching) {
-        if (expanded != null) expanded = null else stopSearch()
+        if (expanded != null) collapse() else stopSearch()
     }
 
     val swipe = rememberDraggableState { onSwipe(it) }
@@ -233,6 +266,7 @@ fun AppLibrary(
                             cursorBrush = SolidColor(Color.White),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .focusRequester(field)
                                 .onFocusChanged { if (it.isFocused) { searching = true; expanded = null } }
                                 .semantics { contentDescription = "Tìm trong Thư viện ứng dụng" },
                         )
@@ -255,7 +289,8 @@ fun AppLibrary(
                 Groups(
                     groups,
                     onLaunch = onLaunch,
-                    onExpand = { expanded = it },
+                    onExpand = ::expand,
+                    onTile = { name, r -> tiles[name] = r },
                     onPullOpen = { searching = true },
                     pickUp = ::pickUp,
                     onDragMove = onDragMove,
@@ -265,7 +300,7 @@ fun AppLibrary(
         }
 
         expanded?.let { g ->
-            ExpandedGroup(g, progress, onClose = { expanded = null }, onLaunch = onLaunch, ::pickUp, onDragMove, onDrop)
+            ExpandedGroup(g, tiles[g.name], { zoom.value }, progress, onClose = ::collapse, onLaunch = onLaunch, ::pickUp, onDragMove, onDrop)
         }
     }
 }
@@ -275,6 +310,7 @@ private fun Groups(
     groups: List<AppGroup>,
     onLaunch: (AppEntry) -> Unit,
     onExpand: (AppGroup) -> Unit,
+    onTile: (String, Rect) -> Unit,
     onPullOpen: () -> Unit,
     pickUp: (AppEntry, Offset) -> Unit,
     onDragMove: (Offset) -> Unit,
@@ -331,7 +367,7 @@ private fun Groups(
         ) {
             groups.chunked(2).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    row.forEach { g -> GroupTile(g, tileW, onLaunch, onExpand, pickUp, onDragMove, onDrop) }
+                    row.forEach { g -> GroupTile(g, tileW, onLaunch, onExpand, onTile, pickUp, onDragMove, onDrop) }
                 }
             }
         }
@@ -347,6 +383,7 @@ private fun GroupTile(
     tileW: Dp,
     onLaunch: (AppEntry) -> Unit,
     onExpand: (AppGroup) -> Unit,
+    onTile: (String, Rect) -> Unit,
     pickUp: (AppEntry, Offset) -> Unit,
     onDragMove: (Offset) -> Unit,
     onDrop: () -> Unit,
@@ -361,7 +398,7 @@ private fun GroupTile(
     val bigApps = if (more) g.apps.take(3) else g.apps.take(4)
 
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Glass(RoundedCornerShape(34.dp), Modifier.size(tileW)) {
+        Glass(RoundedCornerShape(34.dp), Modifier.size(tileW).onGloballyPositioned { onTile(g.name, it.boundsInRoot()) }) {
             Column(Modifier.padding(pad), verticalArrangement = Arrangement.spacedBy(gap)) {
                 (0 until 2).forEach { r ->
                     Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
@@ -467,10 +504,15 @@ private fun AllApps(
     }
 }
 
-/** A group opened up: every app in it on a glass sheet. Tap outside or Back to close. */
+/**
+ * A group opened up, full screen like iOS: it grows out of its tile ([from], root coordinates)
+ * while its apps fade in, and shrinks back into it on close. Back or the close button closes it.
+ */
 @Composable
 private fun ExpandedGroup(
     g: AppGroup,
+    from: Rect?,
+    zoom: () -> Float,
     progress: () -> Float,
     onClose: () -> Unit,
     onLaunch: (AppEntry) -> Unit,
@@ -478,54 +520,97 @@ private fun ExpandedGroup(
     onDragMove: (Offset) -> Unit,
     onDrop: () -> Unit,
 ) {
+    val layer = LocalWallpaper.current
+    val glass = LocalGlassStyle.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val tileCorner = with(density) { 34.dp.toPx() }
+    val screenCorner = with(density) { 44.dp.toPx() }
     Box(
         Modifier
             .fillMaxSize()
-            .graphicsLayer { alpha = progress().coerceIn(0f, 1f) }
-            .background(Color(0xFF080C1C).copy(alpha = 0.45f))
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose)
-            .windowInsetsPadding(WindowInsets.statusBars),
-    ) {
-        Glass(
-            RoundedCornerShape(34.dp),
-            Modifier
-                .padding(start = 20.dp, end = 20.dp, top = 90.dp, bottom = 40.dp)
-                .fillMaxWidth()
-                // Taps on the sheet itself must not close it.
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
-        ) {
-            Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 24.dp)) {
-                Row(Modifier.fillMaxWidth().padding(start = 6.dp, bottom = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    BasicText(g.name, modifier = Modifier.weight(1f), style = TextStyle(Color.White, 22.sp, FontWeight.SemiBold))
-                    Box(
-                        Modifier.size(44.dp).clickable(role = Role.Button, onClickLabel = "Đóng", onClick = onClose),
-                        contentAlignment = Alignment.Center,
-                    ) { StrokeIcon("M6 6l12 12M18 6 6 18", 18.dp, width = 2.2f) }
+            .graphicsLayer {
+                alpha = progress().coerceIn(0f, 1f)
+                val p = zoom()
+                val full = Rect(0f, 0f, size.width, size.height)
+                val start = from ?: Rect(full.center.x - 80f, full.center.y - 80f, full.center.x + 80f, full.center.y + 80f)
+                val r = Rect(
+                    lerp(start.left, full.left, p), lerp(start.top, full.top, p),
+                    lerp(start.right, full.right, p), lerp(start.bottom, full.bottom, p),
+                )
+                val corner = lerp(tileCorner, screenCorner, p.coerceIn(0f, 1f))
+                shape = object : androidx.compose.ui.graphics.Shape {
+                    override fun createOutline(
+                        size: androidx.compose.ui.geometry.Size,
+                        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+                        density: androidx.compose.ui.unit.Density,
+                    ) = androidx.compose.ui.graphics.Outline.Rounded(
+                        androidx.compose.ui.geometry.RoundRect(r, androidx.compose.ui.geometry.CornerRadius(corner))
+                    )
                 }
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                    g.apps.chunked(4).forEach { row ->
-                        Row(Modifier.fillMaxWidth()) {
-                            row.forEach { app ->
-                                Column(
-                                    Modifier
-                                        .weight(1f)
-                                        .carryApp(app, pickUp, onDragMove, onDrop)
-                                        .clickable(role = Role.Button, onClickLabel = app.label) { onLaunch(app) },
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Image(app.icon, contentDescription = null, modifier = Modifier.size(56.dp))
-                                    Spacer(Modifier.height(7.dp))
-                                    BasicText(
-                                        app.label,
-                                        modifier = Modifier.width(76.dp),
-                                        style = TextStyle(Color.White, 12.sp, FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.Center),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
+                clip = true
+            }
+            // Swallow taps so nothing underneath reacts.
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+            .drawBehind {
+                if (layer != null) drawWallpaper(layer, Offset.Zero, glass.blurred ?: layer.bitmap)
+                drawRect(Color(0xFF080C1C).copy(alpha = if (glass.blurred != null) 0.38f else 0.6f))
+            }
+    ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = ((zoom() - 0.3f) / 0.7f).coerceIn(0f, 1f) }
+                .windowInsetsPadding(WindowInsets.statusBars)
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 18.dp, bottom = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BasicText(
+                    g.name,
+                    modifier = Modifier.weight(1f),
+                    style = TextStyle(Color.White, 30.sp, FontWeight.Bold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .background(Color.White.copy(alpha = 0.18f), RoundedCornerShape(50))
+                        .clickable(role = Role.Button, onClickLabel = "Đóng", onClick = onClose),
+                    contentAlignment = Alignment.Center,
+                ) { StrokeIcon("M6 6l12 12M18 6 6 18", 18.dp, width = 2.2f) }
+            }
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(start = 12.dp, end = 12.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(22.dp),
+            ) {
+                g.apps.chunked(4).forEach { row ->
+                    Row(Modifier.fillMaxWidth()) {
+                        row.forEach { app ->
+                            Column(
+                                Modifier
+                                    .weight(1f)
+                                    .carryApp(app, pickUp, onDragMove, onDrop)
+                                    .clickable(role = Role.Button, onClickLabel = app.label) { onLaunch(app) },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Image(app.icon, contentDescription = null, modifier = Modifier.size(60.dp))
+                                Spacer(Modifier.height(7.dp))
+                                BasicText(
+                                    app.label,
+                                    modifier = Modifier.width(80.dp),
+                                    style = TextStyle(Color.White, 12.sp, FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.Center),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
-                            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
+                        repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
