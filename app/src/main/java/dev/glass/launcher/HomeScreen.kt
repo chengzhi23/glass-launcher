@@ -201,6 +201,8 @@ fun HomeScreen(
     var toast by remember { mutableStateOf<ToastMessage?>(null) }
     var drag by remember { mutableStateOf<Drag?>(null) }
     var searchOpen by remember { mutableStateOf(false) }
+    /** An app is being carried from the search screen to the home screen. */
+    var dragFromSearch by remember { mutableStateOf(false) }
     val search = remember { Animatable(0f) }
     /** The "Tìm kiếm" button above the dock, which the search bar grows out of; null while hidden. */
     val searchPill = remember { mutableStateOf<Rect?>(null) }
@@ -278,6 +280,8 @@ fun HomeScreen(
         // Computed here from the final drop target, not from the last composition.
         val (grid, dock) = place(arrangement, dd)
         val hidden = layout.hidden.value
+        // Dragged in from search: a hidden app comes back to the home screen where it was dropped.
+        if (dd.app.key in layout.hidden.value) layout.unhide(dd.app.key)
         val gridKeys = grid.map { it?.key ?: HOLE }.let { keys -> keys + layout.order.value.filter { it in hidden && it !in keys } }
         val dockKeys = if (settings.dock) dock.map { it.key } else (layout.dock.value ?: defaultDock)
         layout.setArrangement(gridKeys, dockKeys)
@@ -634,22 +638,8 @@ fun HomeScreen(
                     }
                 }
 
-                // The icon under the finger while dragging.
-                drag?.let { dd ->
-                    val size = with(density) { (settings.iconSize.dp * 1.1f).toPx() }
-                    Image(
-                        dd.app.icon,
-                        contentDescription = null,
-                        modifier = Modifier
-                            .offset { IntOffset((dd.pointer.x - size / 2).roundToInt(), (dd.pointer.y - size / 2).roundToInt()) }
-                            .size(settings.iconSize.dp * 1.1f)
-                            .graphicsLayer {
-                                shadowElevation = 16.dp.toPx()
-                                shape = RoundedCornerShape(settings.iconSize.dp * 0.25f)
-                                alpha = 0.96f
-                            },
-                    )
-                }
+                // The icon under the finger while dragging (above the search screen when it came from there).
+                if (!dragFromSearch) drag?.let { FloatingIcon(it, settings.iconSize.dp) }
             }
 
             if (search.value > 0f || searchOpen) {
@@ -683,8 +673,27 @@ fun HomeScreen(
                         else scope.launch { search.animateTo(1f, tween(220)) }
                     },
                     morphFrom = { searchPill.value },
+                    onPickUp = { app, p ->
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        dragFromSearch = true
+                        editing = true
+                        drag = Drag(app, p, targetFor(p, app, pager.currentPage))
+                        // Search fades out but stays open (and composed) until the drop: the gesture lives there.
+                        scope.launch { search.animateTo(0f, tween(240)) }
+                    },
+                    onDragMove = { p ->
+                        drag = drag?.let { it.copy(pointer = p, target = targetFor(p, it.app, pager.currentPage)) }
+                    },
+                    onDrop = {
+                        if (dragFromSearch) {
+                            commitDrag()
+                            dragFromSearch = false
+                            closeSearch()
+                        }
+                    },
                 )
             }
+            if (dragFromSearch) drag?.let { FloatingIcon(it, settings.iconSize.dp) }
 
             toast?.let { t ->
                 GlassToast(
@@ -780,6 +789,24 @@ private fun place(a: dev.glass.launcher.Arrangement, d: Drag?): Pair<List<AppEnt
         dock.add(d.target.index.coerceIn(0, dock.size), d.app)
     }
     return grid.dropLastWhile { it == null } to dock
+}
+
+/** The icon under the finger while dragging. */
+@Composable
+private fun FloatingIcon(dd: Drag, iconSize: Dp) {
+    val size = with(LocalDensity.current) { (iconSize * 1.1f).toPx() }
+    Image(
+        dd.app.icon,
+        contentDescription = null,
+        modifier = Modifier
+            .offset { IntOffset((dd.pointer.x - size / 2).roundToInt(), (dd.pointer.y - size / 2).roundToInt()) }
+            .size(iconSize * 1.1f)
+            .graphicsLayer {
+                shadowElevation = 16.dp.toPx()
+                shape = RoundedCornerShape(iconSize * 0.25f)
+                alpha = 0.96f
+            },
+    )
 }
 
 private data class GestureInputs(val editing: Boolean, val blocked: Boolean, val page: Int)

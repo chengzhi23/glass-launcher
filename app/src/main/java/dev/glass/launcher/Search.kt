@@ -64,6 +64,9 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -136,6 +139,10 @@ fun SearchOverlay(
     onRelease: () -> Unit,
     /** Where the home screen's "Tìm kiếm" button is (root coordinates), or null when it isn't shown. */
     morphFrom: () -> Rect? = { null },
+    /** Long press on an app, then drag: carry it to the home screen. Positions in root coordinates. */
+    onPickUp: (AppEntry, Offset) -> Unit = { _, _ -> },
+    onDragMove: (Offset) -> Unit = {},
+    onDrop: () -> Unit = {},
 ) {
     var query by remember { mutableStateOf("") }
     val barSlot = remember { mutableStateOf<Rect?>(null) }
@@ -190,6 +197,36 @@ fun SearchOverlay(
         onLaunch(app)
     }
 
+    // Long press an app, then drag it out: the search screen fades away and the home screen takes
+    // the icon. The gesture stays here (this overlay stays composed until the drop), so the finger
+    // is tracked from where it went down by adding up the moves.
+    val pickUp by rememberUpdatedState(onPickUp)
+    val dragMove by rememberUpdatedState(onDragMove)
+    val drop by rememberUpdatedState(onDrop)
+    @Composable
+    fun Modifier.carry(app: AppEntry): Modifier {
+        val origin = remember { mutableStateOf(Offset.Zero) }
+        return this
+            .onGloballyPositioned { origin.value = it.positionInRoot() }
+            .pointerInput(app.key) {
+                var at = Offset.Zero
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { p ->
+                        keyboard?.hide()
+                        at = origin.value + p
+                        pickUp(app, at)
+                    },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        at += amount
+                        dragMove(at)
+                    },
+                    onDragEnd = { drop() },
+                    onDragCancel = { drop() },
+                )
+            }
+    }
+
     Box(
         Modifier
             .fillMaxSize()
@@ -227,6 +264,7 @@ fun SearchOverlay(
                                     Column(
                                         Modifier
                                             .weight(1f)
+                                            .carry(app)
                                             .clickable(role = Role.Button, onClickLabel = app.label) { launch(app) },
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
@@ -253,6 +291,7 @@ fun SearchOverlay(
                                     .clip(RoundedCornerShape(20.dp))
                                     .background(Color.White.copy(alpha = 0.14f))
                                     .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(20.dp))
+                                    .carry(top.app)
                                     .clickable(role = Role.Button) { launch(top.app) }
                                     .padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -275,6 +314,7 @@ fun SearchOverlay(
                                     Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 56.dp)
+                                        .carry(hit.app)
                                         .clickable(role = Role.Button) { launch(hit.app) },
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(14.dp),
