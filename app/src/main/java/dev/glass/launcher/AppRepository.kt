@@ -5,6 +5,7 @@ import android.app.ActivityOptions
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.graphics.Rect
@@ -28,11 +29,18 @@ class AppEntry(
     val component: ComponentName,
     val user: UserHandle,
     val icon: ImageBitmap,
-)
+    /** System apps can be hidden but not uninstalled. */
+    val system: Boolean,
+) {
+    val key: String = component.flattenToString()
+    val packageName: String get() = component.packageName
+}
 
 class AppRepository(private val context: Context, private val scope: CoroutineScope) {
-    val grid = mutableStateOf<List<AppEntry>>(emptyList())
-    val dock = mutableStateOf<List<AppEntry>>(emptyList())
+    /** Every launchable app, sorted by name. */
+    val all = mutableStateOf<List<AppEntry>>(emptyList())
+    /** Default phone / messages / browser / camera, used until the user arranges the dock. */
+    val defaultDock = mutableStateOf<List<String>>(emptyList())
 
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
     private var job: Job? = null
@@ -53,13 +61,13 @@ class AppRepository(private val context: Context, private val scope: CoroutineSc
     fun reload() {
         job?.cancel()
         job = scope.launch {
-            val (d, g) = withContext(Dispatchers.Default) { query() }
-            dock.value = d
-            grid.value = g
+            val (apps, dock) = withContext(Dispatchers.Default) { query() }
+            all.value = apps
+            defaultDock.value = dock
         }
     }
 
-    private fun query(): Pair<List<AppEntry>, List<AppEntry>> {
+    private fun query(): Pair<List<AppEntry>, List<String>> {
         val metrics = context.resources.displayMetrics
         val iconPx = (metrics.density * 60).toInt()
         val collator = Collator.getInstance()
@@ -72,15 +80,16 @@ class AppRepository(private val context: Context, private val scope: CoroutineSc
                     component = info.componentName,
                     user = info.user,
                     icon = IconShaper.shape(info.getIcon(metrics.densityDpi), iconPx),
+                    system = info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM != 0,
                 )
             }
             .sortedWith(compareBy(collator) { it.label })
 
-        val dockApps = dockPackages()
-            .mapNotNull { pkg -> all.firstOrNull { it.component.packageName == pkg } }
+        val dock = dockPackages()
+            .mapNotNull { pkg -> all.firstOrNull { it.packageName == pkg }?.key }
             .distinct()
             .take(4)
-        return dockApps to all.filter { it !in dockApps }
+        return all to dock
     }
 
     /** Default phone, messages, browser and camera apps, like the iOS dock. */
@@ -104,6 +113,15 @@ class AppRepository(private val context: Context, private val scope: CoroutineSc
                 @Suppress("DEPRECATION")
                 pm.queryIntentActivities(intent, 0).firstOrNull()?.activityInfo?.packageName
             }
+        }
+    }
+
+    /** System uninstall dialog; the package callback refreshes the list afterwards. */
+    fun uninstall(activity: Activity, app: AppEntry) {
+        try {
+            activity.startActivity(Intent(Intent.ACTION_DELETE, Uri.fromParts("package", app.packageName, null)))
+        } catch (e: Exception) {
+            // No uninstaller available.
         }
     }
 

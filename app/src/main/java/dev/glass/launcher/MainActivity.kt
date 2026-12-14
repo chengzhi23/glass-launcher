@@ -1,6 +1,9 @@
 package dev.glass.launcher
 
+import android.annotation.SuppressLint
+import android.app.SearchManager
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -14,9 +17,12 @@ import androidx.lifecycle.lifecycleScope
 class MainActivity : ComponentActivity() {
     private lateinit var apps: AppRepository
     private lateinit var wallpaper: WallpaperStore
+    private lateinit var settings: SettingsStore
+    private lateinit var layout: LayoutStore
     private lateinit var tilt: TiltSensor
     private lateinit var entrance: EntranceController
     private val homePresses = mutableIntStateOf(0)
+    private var resumed = false
 
     private val pickWallpaper =
         registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -29,29 +35,68 @@ class MainActivity : ComponentActivity() {
 
         apps = AppRepository(this, lifecycleScope)
         wallpaper = WallpaperStore(this, lifecycleScope)
+        settings = SettingsStore(this)
+        layout = LayoutStore(this)
         tilt = TiltSensor(this)
         entrance = EntranceController(this)
 
-        // A launcher has nowhere to go back to.
+        // Lowest priority: the home screen handles back itself (closing search, settings, edit mode).
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = Unit
         })
 
+        val actions = HomeActions(
+            launch = { app, bounds ->
+                layout.recordLaunch(app.key)
+                apps.launch(this, app, bounds)
+            },
+            uninstall = { apps.uninstall(this, it) },
+            webSearch = ::webSearch,
+            expandNotifications = ::expandNotifications,
+            pickWallpaper = {
+                pickWallpaper.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            resetWallpaper = { wallpaper.reset() },
+        )
+
         setContent {
             HomeScreen(
-                apps = apps.grid.value,
-                dock = apps.dock.value,
+                apps = apps.all.value,
+                defaultDock = apps.defaultDock.value,
+                layout = layout,
+                settings = settings.state.value,
+                onSettings = ::updateSettings,
                 wallpaper = wallpaper.bitmap.value,
                 tilt = tilt.offset,
                 entrance = entrance.state.value,
                 homePresses = homePresses.intValue,
-                onLaunch = { app, bounds -> apps.launch(this, app, bounds) },
-                onPickWallpaper = {
-                    pickWallpaper.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
-                },
+                actions = actions,
             )
+        }
+    }
+
+    private fun updateSettings(s: LauncherSettings) {
+        settings.update(s)
+        if (!s.parallax) tilt.stop() else if (resumed) tilt.start()
+    }
+
+    private fun webSearch(query: String) {
+        val search = Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, query)
+        try {
+            startActivity(search)
+        } catch (e: Exception) {
+            runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(query))))
+            }
+        }
+    }
+
+    /** Opens the notification shade. Not a public API, so it may do nothing on some phones. */
+    @SuppressLint("WrongConstant")
+    private fun expandNotifications() {
+        runCatching {
+            val service = getSystemService("statusbar")
+            Class.forName("android.app.StatusBarManager").getMethod("expandNotificationsPanel").invoke(service)
         }
     }
 
@@ -62,11 +107,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        tilt.start()
+        resumed = true
+        if (settings.state.value.parallax) tilt.start()
         entrance.onResume()
     }
 
     override fun onPause() {
+        resumed = false
         tilt.stop()
         super.onPause()
     }

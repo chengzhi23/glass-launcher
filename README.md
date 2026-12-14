@@ -1,17 +1,23 @@
 # Glass Launcher
 
-Launcher Android nhẹ (APK ~0,8 MB), phong cách kính mờ kiểu iOS/Cutefish.
+Launcher Android nhẹ (APK ~1 MB), phong cách kính mờ kiểu iOS/Cutefish.
 
 **Tải APK:** xem mục [Releases](../../releases).
 
 ## Có gì
 
-- Màn hình chính: widget đồng hồ, lưới icon 4 cột, nhiều trang, dock kính mờ với các app mặc định (Điện thoại, Tin nhắn, Trình duyệt, Máy ảnh).
+- Màn hình chính: widget đồng hồ, lưới icon theo cài đặt, nhiều trang, dock kính mờ với các app mặc định (Điện thoại, Tin nhắn, Trình duyệt, Máy ảnh).
 - Kính mờ thật (blur trên GPU bằng `RenderEffect`) từ Android 12. Máy cũ hơn thì dùng lớp mờ trong suốt.
 - Hiệu ứng vào màn hình chính sau khi mở khóa: hình nền nét lại và thu về, icon bay vào theo kiểu sóng (đúng thông số trên canvas).
 - Hình nền nghiêng theo máy (parallax). Cảm biến chỉ chạy khi đang ở màn hình chính.
 - Icon mọi app được cắt về cùng một kiểu bo góc.
 - Mở app có hiệu ứng phóng to từ icon.
+- **Chế độ chỉnh** (nhấn giữ app hoặc chỗ trống): icon rung, kéo thả sắp xếp kể cả dock (tối đa 4), giữ ở mép màn hình để sang trang.
+  Nút − trên app: ẩn khỏi màn hình chính hoặc gỡ cài đặt. Nút − trên widget để xóa widget. Có Hoàn tác.
+- **Tùy chỉnh** (răng cưa trong chế độ chỉnh): số cột và số hàng app, cỡ icon, tên app, kiểu và cỡ widget, dock,
+  app đã ẩn, độ mờ và độ đục kính, làm tối hình nền, cử chỉ vuốt xuống, bật/tắt hiệu ứng.
+- **Tìm kiếm** (vuốt xuống): gõ không dấu vẫn ra ("may anh" ra "Máy ảnh"), Enter mở kết quả đầu, tìm trên web.
+  Có thể đổi vuốt xuống thành mở thông báo.
 
 ## Màn khóa: cách an toàn
 
@@ -21,8 +27,8 @@ Mã PIN và vân tay vẫn là của hệ thống.
 
 ## Dùng
 
-- **Đổi hình nền:** nhấn giữ chỗ trống trên màn hình chính, chọn ảnh. Ảnh được lưu trong bộ nhớ riêng của app.
-  Launcher tự vẽ hình nền để kính mờ làm mờ đúng phần phía sau. Muốn màn khóa cùng ảnh thì đặt ảnh đó làm hình nền hệ thống.
+- **Đổi hình nền:** Tùy chỉnh › Kính & hình nền › Đổi hình nền. Ảnh được đặt luôn làm hình nền hệ thống
+  (màn hình chính và màn khóa), nên màn khóa Samsung cùng ảnh với launcher.
 - **Đặt làm launcher mặc định:** Cài đặt › Ứng dụng › Chọn ứng dụng mặc định › Ứng dụng màn hình chính › Glass.
 
 ## Build
@@ -44,14 +50,19 @@ Bản release được ký bằng khóa debug để tiện cài cho riêng bạn
 | File | Vai trò |
 |---|---|
 | `MainActivity.kt` | Activity màn hình chính, nối các phần lại |
-| `HomeScreen.kt` | Giao diện: trang icon, widget, dock, hiệu ứng vào |
+| `HomeScreen.kt` | Giao diện: trang icon, widget, dock, hiệu ứng vào, chế độ chỉnh, kéo thả |
+| `SettingsSheet.kt` | Màn Tùy chỉnh |
+| `Search.kt` | Màn tìm kiếm |
+| `Settings.kt` | Các cài đặt và nơi lưu |
+| `LayoutStore.kt` | Thứ tự app, dock, app đã ẩn, số lần mở |
+| `Ui.kt` | Hộp thoại, thông báo nhỏ, icon nét |
 | `Glass.kt` | Vẽ hình nền và tấm kính mờ |
 | `EntranceController.kt` | Nghe tắt màn hình và mở khóa |
 | `AppRepository.kt` | Danh sách app, dock mặc định, mở app |
 | `IconShaper.kt` | Cắt icon về cùng kiểu bo góc |
-| `WallpaperStore.kt` | Hình nền mặc định, chọn ảnh, lưu ảnh |
+| `WallpaperStore.kt` | Hình nền mặc định, chọn ảnh, lưu ảnh, đặt hình nền hệ thống |
 | `TiltSensor.kt` | Parallax theo độ nghiêng |
 
 ## Chưa có (bước sau)
 
-Kéo thả sắp xếp icon, thư mục, ngăn kéo app và tìm kiếm, widget thời tiết.
+Thêm widget (nút +), thư mục, ngăn kéo app, widget thời tiết.

@@ -1,5 +1,6 @@
 package dev.glass.launcher
 
+import android.app.WallpaperManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -24,7 +25,8 @@ import kotlin.math.min
 /**
  * The launcher draws its own wallpaper so the glass panels can blur exactly what is behind them.
  * (Third-party apps can't read the system wallpaper on recent Android without broad permissions.)
- * Long-press the home screen to pick a photo; it is kept in app storage.
+ * A picked photo is kept in app storage and also set as the real system wallpaper, home and lock
+ * screen, so the Samsung lock screen matches.
  */
 class WallpaperStore(private val context: Context, private val scope: CoroutineScope) {
     val bitmap = mutableStateOf<ImageBitmap?>(null)
@@ -42,7 +44,28 @@ class WallpaperStore(private val context: Context, private val scope: CoroutineS
             val decoded = withContext(Dispatchers.IO) {
                 runCatching { decode(uri).also(::save) }.getOrNull()
             }
-            if (decoded != null) bitmap.value = decoded.asImageBitmap()
+            if (decoded != null) {
+                bitmap.value = decoded.asImageBitmap()
+                withContext(Dispatchers.IO) { setSystemWallpaper(decoded) }
+            }
+        }
+    }
+
+    /** Back to the built-in look, for the launcher and the system wallpaper alike. */
+    fun reset() {
+        scope.launch {
+            val def = withContext(Dispatchers.IO) {
+                file.delete()
+                makeDefault().also(::setSystemWallpaper)
+            }
+            bitmap.value = def.asImageBitmap()
+        }
+    }
+
+    private fun setSystemWallpaper(b: Bitmap) {
+        runCatching {
+            WallpaperManager.getInstance(context)
+                .setBitmap(b, null, true, WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK)
         }
     }
 

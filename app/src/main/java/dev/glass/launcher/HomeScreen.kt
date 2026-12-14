@@ -1,16 +1,21 @@
 package dev.glass.launcher
 
-import android.graphics.Rect
+import android.graphics.Rect as AndroidRect
 import android.text.format.DateFormat
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -24,10 +29,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -36,39 +42,68 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 // Timing from the design canvas ("Phân nhịp mở khóa").
 private const val ENTRANCE_MS = 900f
@@ -79,9 +114,18 @@ private const val ICON_STAGGER_MS = 45f
 private val WallEase = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
 private val IconEase = CubicBezierEasing(0.2f, 0.9f, 0.25f, 1.08f)
 
-private val Cell = 96.dp
-private const val COLUMNS = 4
-private const val WIDGET_ROWS = 2
+private const val PREVIEW_SCALE = 0.42f
+private const val DOCK_MAX = 4
+
+/** Everything the home screen asks the activity to do. */
+class HomeActions(
+    val launch: (AppEntry, AndroidRect) -> Unit,
+    val uninstall: (AppEntry) -> Unit,
+    val webSearch: (String) -> Unit,
+    val expandNotifications: () -> Unit,
+    val pickWallpaper: () -> Unit,
+    val resetWallpaper: () -> Unit,
+)
 
 /** One clock (0..1 over ENTRANCE_MS) that every element reads its own progress from. */
 private class EntranceClock(private val anim: Animatable<Float, AnimationVector1D>) {
@@ -92,10 +136,7 @@ private class EntranceClock(private val anim: Animatable<Float, AnimationVector1
         IconEase.transform(((anim.value * ENTRANCE_MS - delayMs) / ICON_MS).coerceIn(0f, 1f))
 }
 
-/**
- * Icons start 128% big, pushed outward and transparent, then settle. Elements farther from the
- * centre start later, so it spreads like a wave. Read in the layer block: no recomposition per frame.
- */
+/** Icons start 128% big, pushed outward and transparent, then settle, centre first. */
 private fun Modifier.entrance(clock: EntranceClock, col: Float, row: Float, cx: Float, cy: Float) =
     graphicsLayer {
         val l = clock.local(ICON_START_MS + hypot(col - cx, row - cy) * ICON_STAGGER_MS)
@@ -108,22 +149,67 @@ private fun Modifier.entrance(clock: EntranceClock, col: Float, row: Float, cx: 
         alpha = (l * 1.6f).coerceIn(0f, 1f)
     }
 
+/** iOS-style wiggle while editing. Each item gets its own phase so they don't move in step. */
+private fun Modifier.jiggle(editing: Boolean, time: MutableFloatState, phase: Float) =
+    graphicsLayer {
+        rotationZ = if (editing) sin(time.floatValue / 0.3f * 2f * PI.toFloat() + phase) * 2.2f else 0f
+    }
+
+private enum class Slot { GRID, DOCK }
+
+private data class DropTarget(val slot: Slot, val index: Int)
+
+private data class Drag(val app: AppEntry, val pointer: Offset, val target: DropTarget)
+
+/** Geometry the drag maths needs, refreshed on every layout. Plain fields: no recomposition. */
+private class Geometry {
+    var cols = 4
+    var rows = 4
+    var cellW = 1f
+    var cellH0 = 1f
+    var cellH = 1f
+    var gridOrigins = HashMap<Int, Offset>()
+    var dock: Rect? = null
+    var width = 1f
+    val icons = HashMap<String, Rect>()
+}
+
 @Composable
 fun HomeScreen(
     apps: List<AppEntry>,
-    dock: List<AppEntry>,
+    defaultDock: List<String>,
+    layout: LayoutStore,
+    settings: LauncherSettings,
+    onSettings: (LauncherSettings) -> Unit,
     wallpaper: ImageBitmap?,
     tilt: State<Offset>,
     entrance: Entrance,
     homePresses: Int,
-    onLaunch: (AppEntry, Rect) -> Unit,
-    onPickWallpaper: () -> Unit,
+    actions: HomeActions,
 ) {
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+
+    // ---- State ----
+    var editing by remember { mutableStateOf(false) }
+    var settingsOpen by remember { mutableStateOf(false) }
+    var askApp by remember { mutableStateOf<AppEntry?>(null) }
+    var askWidget by remember { mutableStateOf(false) }
+    var toast by remember { mutableStateOf<ToastMessage?>(null) }
+    var drag by remember { mutableStateOf<Drag?>(null) }
+    var searchOpen by remember { mutableStateOf(false) }
+    val search = remember { Animatable(0f) }
+    val geometry = remember { Geometry() }
+    val jiggleTime = remember { mutableFloatStateOf(0f) }
+
     val anim = remember { Animatable(1f) }
     val clock = remember(anim) { EntranceClock(anim) }
-    val density = LocalDensity.current
-
-    LaunchedEffect(entrance) {
+    LaunchedEffect(entrance, settings.entrance) {
+        if (!settings.entrance) {
+            anim.snapTo(1f)
+            return@LaunchedEffect
+        }
         when (entrance) {
             Entrance.Armed -> anim.snapTo(0f) // screen off: wait in the start pose
             is Entrance.Playing -> anim.animateTo(1f, tween(ENTRANCE_MS.toInt(), easing = LinearEasing))
@@ -131,131 +217,622 @@ fun HomeScreen(
         }
     }
 
+    LaunchedEffect(editing) {
+        if (!editing) {
+            jiggleTime.floatValue = 0f
+            return@LaunchedEffect
+        }
+        val start = withFrameNanos { it }
+        while (isActive) withFrameNanos { jiggleTime.floatValue = (it - start) / 1e9f }
+    }
+
+    LaunchedEffect(toast) {
+        val t = toast ?: return@LaunchedEffect
+        delay(4000)
+        if (toast?.id == t.id) toast = null
+    }
+
+    fun closeSearch() {
+        searchOpen = false
+        scope.launch { search.animateTo(0f, tween(260)) }
+    }
+
+    // ---- Arrangement (saved layout + live drag) ----
+    val arrangement = remember(apps, defaultDock, layout.order.value, layout.dock.value, layout.hidden.value, settings.dock) {
+        arrange(apps, defaultDock, layout.order.value, layout.dock.value, layout.hidden.value, settings.dock)
+    }
+    val d = drag
+    val shownGrid = if (d == null) arrangement.grid else arrangement.grid.filter { it.key != d.app.key }.toMutableList().also {
+        if (d.target.slot == Slot.GRID) it.add(d.target.index.coerceIn(0, it.size), d.app)
+    }
+    val shownDock = if (d == null) arrangement.dock else arrangement.dock.filter { it.key != d.app.key }.toMutableList().also {
+        if (d.target.slot == Slot.DOCK) it.add(d.target.index.coerceIn(0, it.size), d.app)
+    }
+    val byKey = remember(apps) { apps.associateBy { it.key } }
+    val hiddenApps = remember(apps, layout.hidden.value) { apps.filter { it.key in layout.hidden.value } }
+
+    fun targetFor(p: Offset, app: AppEntry, page: Int): DropTarget {
+        val g = geometry
+        val dockRect = g.dock
+        val dockOthers = arrangement.dock.count { it.key != app.key }
+        if (settings.dock && dockRect != null && p.y >= dockRect.top - with(density) { 10.dp.toPx() } && dockOthers < DOCK_MAX) {
+            val slotW = dockRect.width / (dockOthers + 1)
+            return DropTarget(Slot.DOCK, floor((p.x - dockRect.left) / slotW).toInt().coerceIn(0, dockOthers))
+        }
+        val origin = g.gridOrigins[page] ?: return drag?.target ?: DropTarget(Slot.GRID, 0)
+        val ch = if (page == 0) g.cellH0 else g.cellH
+        val col = floor((p.x - origin.x) / g.cellW).toInt().coerceIn(0, g.cols - 1)
+        val row = floor((p.y - origin.y) / ch).toInt().coerceIn(0, g.rows - 1)
+        val others = arrangement.grid.count { it.key != app.key }
+        return DropTarget(Slot.GRID, (page * g.cols * g.rows + row * g.cols + col).coerceIn(0, others))
+    }
+
+    fun commitDrag() {
+        val dd = drag ?: return
+        drag = null
+        val hidden = layout.hidden.value
+        val gridKeys = shownGrid.map { it.key } + layout.order.value.filter { it in hidden }
+        val dockKeys = if (settings.dock) shownDock.map { it.key } else (layout.dock.value ?: defaultDock)
+        layout.setArrangement(gridKeys, dockKeys)
+        if (dd.target.slot == Slot.DOCK && dd.app.key in dockKeys) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+
+    // ---- Back and Home ----
+    BackHandler(enabled = searchOpen || settingsOpen || editing || askApp != null || askWidget) {
+        when {
+            askApp != null -> askApp = null
+            askWidget -> askWidget = false
+            settingsOpen -> settingsOpen = false
+            searchOpen -> closeSearch()
+            editing -> editing = false
+        }
+    }
+
     BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF0B1226))) {
         val screen = IntSize(constraints.maxWidth, constraints.maxHeight)
+        val screenH = maxHeight
         val layer = remember(wallpaper, screen) {
             wallpaper?.let { WallpaperLayer(it, screen, tilt) { 1.15f - 0.15f * clock.wall } }
         }
-        CompositionLocalProvider(LocalWallpaper provides layer) {
-            if (layer != null) {
-                WallpaperView(layer) { with(density) { 22.dp.toPx() } * (1f - clock.wall) }
-            }
-            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)) {
-                BoxWithConstraints(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .pointerInput(Unit) { detectTapGestures(onLongPress = { onPickWallpaper() }) }
-                ) {
-                    val rows = max(WIDGET_ROWS + 1, floor((maxHeight - 32.dp) / Cell).toInt())
-                    val cy = (rows - 1) / 2f
-                    val pages = remember(apps, rows) {
-                        paginate(apps, (rows - WIDGET_ROWS) * COLUMNS, rows * COLUMNS)
-                    }
-                    val pager = rememberPagerState { pages.size }
-                    LaunchedEffect(homePresses) {
-                        if (homePresses > 0) pager.animateScrollToPage(0)
-                    }
+        val glassStyle = GlassStyle(settings.blur.dp, settings.glassOpacity / 100f, settings.dim / 100f)
+        val preview by animateFloatAsState(if (settingsOpen) PREVIEW_SCALE else 1f, tween(360), label = "preview")
 
-                    Column(Modifier.fillMaxSize()) {
-                        HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { page ->
-                            Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)) {
-                                val firstRow = if (page == 0) WIDGET_ROWS else 0
-                                if (page == 0) {
-                                    Box(Modifier.fillMaxWidth().height(Cell * WIDGET_ROWS).padding(8.dp)) {
-                                        ClockWidget(
-                                            Modifier.fillMaxSize()
-                                                .entrance(clock, 1.5f, 0.5f, 1.5f, cy)
-                                        )
+        val pagerPageCount = remember { mutableStateOf(1) }
+        val pager = rememberPagerState { pagerPageCount.value }
+
+        LaunchedEffect(homePresses) {
+            if (homePresses == 0) return@LaunchedEffect
+            askApp = null
+            askWidget = false
+            settingsOpen = false
+            if (searchOpen) closeSearch()
+            editing = false
+            pager.animateScrollToPage(0)
+        }
+
+        val gestureState = rememberUpdatedState(
+            GestureInputs(editing, settingsOpen || searchOpen || askApp != null || askWidget, pager.currentPage)
+        )
+
+        CompositionLocalProvider(LocalWallpaper provides layer, LocalGlassStyle provides glassStyle) {
+            // Behind the scaled preview while settings are open.
+            if (preview < 0.999f && layer != null) {
+                CompositionLocalProvider(LocalGlassStyle provides glassStyle.copy(dim = 0.35f)) {
+                    WallpaperView(layer) { with(density) { 24.dp.toPx() } }
+                }
+            }
+
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = preview
+                        scaleY = preview
+                        transformOrigin = TransformOrigin(0.5f, 0f)
+                        translationY = 40.dp.toPx() * (1f - preview) / (1f - PREVIEW_SCALE)
+                        if (preview < 0.999f) {
+                            clip = true
+                            shape = RoundedCornerShape(56.dp)
+                        }
+                    }
+                    // Swipe down anywhere: search (follows the finger) or the notification shade.
+                    .pointerInput(settings.swipeDown) {
+                        var total = 0f
+                        var fired = false
+                        val full = 140.dp.toPx()
+                        detectVerticalDragGestures(
+                            onDragStart = { total = 0f; fired = false },
+                            onDragEnd = {
+                                if (settings.swipeDown == SwipeDown.SEARCH && !gestureState.value.blocked) {
+                                    scope.launch {
+                                        if (search.value > 0.5f) {
+                                            searchOpen = true
+                                            search.animateTo(1f, tween(260))
+                                        } else {
+                                            search.animateTo(0f, tween(200))
+                                        }
                                     }
                                 }
-                                pages.getOrElse(page) { emptyList() }.chunked(COLUMNS).forEachIndexed { r, rowApps ->
-                                    Row(Modifier.fillMaxWidth().height(Cell)) {
-                                        for (c in 0 until COLUMNS) {
-                                            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                                                rowApps.getOrNull(c)?.let { app ->
-                                                    AppIcon(
-                                                        app = app,
-                                                        showLabel = true,
-                                                        modifier = Modifier.entrance(clock, c.toFloat(), (firstRow + r).toFloat(), 1.5f, cy),
-                                                        onLaunch = onLaunch,
-                                                    )
+                            },
+                            onDragCancel = { scope.launch { if (!searchOpen) search.animateTo(0f) } },
+                            onVerticalDrag = { change, dy ->
+                                val g = gestureState.value
+                                if (g.editing || g.blocked) return@detectVerticalDragGestures
+                                total += dy
+                                when (settings.swipeDown) {
+                                    SwipeDown.SEARCH -> {
+                                        change.consume()
+                                        scope.launch { search.snapTo((total / full).coerceIn(0f, 1f)) }
+                                    }
+                                    SwipeDown.NOTIFICATIONS -> if (!fired && total > 60.dp.toPx()) {
+                                        fired = true
+                                        actions.expandNotifications()
+                                    }
+                                }
+                            },
+                        )
+                    }
+                    // Long press: edit mode (and pick up the icon under the finger). Drag in edit mode.
+                    .pointerInput(Unit) {
+                        val slop = viewConfiguration.touchSlop
+                        val longPress = viewConfiguration.longPressTimeoutMillis
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            val g = gestureState.value
+                            if (g.blocked) return@awaitEachGesture
+                            val hitKey = geometry.icons.entries.firstOrNull { it.value.contains(down.position) }?.key
+                            val hit = hitKey?.let { byKey[it] }
+
+                            if (!g.editing) {
+                                // Wait for a long press; give up on movement or release.
+                                val gaveUp = withTimeoutOrNull(longPress) {
+                                    var stop = false
+                                    while (!stop) {
+                                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                        val c = ev.changes.firstOrNull { it.id == down.id }
+                                        if (c == null || !c.pressed || c.isConsumed || (c.position - down.position).getDistance() > slop) stop = true
+                                    }
+                                    true
+                                }
+                                if (gaveUp != null) return@awaitEachGesture
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                editing = true
+                            }
+
+                            if (hit == null) {
+                                // Long press on empty space: just edit mode. Swallow the rest.
+                                if (!g.editing) {
+                                    while (true) {
+                                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                        ev.changes.forEach { it.consume() }
+                                        if (ev.changes.none { it.pressed }) break
+                                    }
+                                }
+                                return@awaitEachGesture
+                            }
+
+                            var started = false
+                            while (true) {
+                                val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!g.editing) c.consume() // after a long press, the release must not open the app
+                                if (!c.pressed) break
+                                if (!started && (c.position - down.position).getDistance() > slop) {
+                                    started = true
+                                    val page = gestureState.value.page
+                                    drag = Drag(hit, c.position, targetFor(c.position, hit, page))
+                                }
+                                if (started) {
+                                    c.consume()
+                                    val page = gestureState.value.page
+                                    drag = drag?.copy(pointer = c.position, target = targetFor(c.position, hit, page))
+                                }
+                            }
+                            if (started) commitDrag()
+                        }
+                    }
+            ) {
+                if (layer != null) {
+                    WallpaperView(layer) { with(density) { 22.dp.toPx() } * (1f - clock.wall) }
+                }
+
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.systemBars)
+                        // Pulling search: the home screen sinks back and blurs.
+                        .graphicsLayer {
+                            val p = search.value
+                            val s = 1f - 0.05f * p
+                            scaleX = s
+                            scaleY = s
+                            transformOrigin = TransformOrigin(0.5f, 0.3f)
+                            if (CanBlur) {
+                                val r = 26.dp.toPx() * p
+                                renderEffect = if (r > 0.5f) BlurEffect(r, r, TileMode.Clamp) else null
+                            }
+                        }
+                ) {
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                        val pageH = maxHeight - 16.dp
+                        val pageW = maxWidth - 28.dp
+                        val widgetH = if (settings.widget != WidgetStyle.NONE) {
+                            LauncherSettings.WIDGET_HEIGHTS[settings.widgetSize - 1].dp
+                        } else 0.dp
+                        val prefH = settings.iconSize.dp + (if (settings.showLabels) 34.dp else 16.dp) + 8.dp
+                        val gridH0 = pageH - widgetH
+                        val rows = if (settings.rows == 0) max(1, floor(gridH0 / prefH).toInt()) else settings.rows
+                        val cols = settings.columns
+                        val perPage = rows * cols
+                        val cellW = pageW / cols
+                        val cellH0 = gridH0 / rows
+                        val cellH = pageH / rows
+
+                        val pages = shownGrid.chunked(perPage).ifEmpty { listOf(emptyList()) }
+                        // While dragging, an empty page after the last lets you start a new one.
+                        pagerPageCount.value = pages.size + if (drag != null) 1 else 0
+
+                        SideEffect {
+                            geometry.cols = cols
+                            geometry.rows = rows
+                            geometry.cellW = with(density) { cellW.toPx() }
+                            geometry.cellH0 = with(density) { cellH0.toPx() }
+                            geometry.cellH = with(density) { cellH.toPx() }
+                            geometry.width = with(density) { maxWidth.toPx() }
+                        }
+                        AutoRows.value = if (settings.rows == 0) rows else max(1, floor(gridH0 / prefH).toInt())
+
+                        // Near a screen edge while dragging: turn the page.
+                        val edge = drag?.let {
+                            val m = with(density) { 24.dp.toPx() }
+                            when {
+                                it.pointer.x < m -> -1
+                                it.pointer.x > geometry.width - m -> 1
+                                else -> 0
+                            }
+                        } ?: 0
+                        LaunchedEffect(edge) {
+                            while (edge != 0 && isActive) {
+                                delay(650)
+                                val next = (pager.currentPage + edge).coerceIn(0, pager.pageCount - 1)
+                                if (next == pager.currentPage) break
+                                pager.animateScrollToPage(next)
+                            }
+                        }
+
+                        Column(Modifier.fillMaxSize()) {
+                            HorizontalPager(state = pager, modifier = Modifier.weight(1f), userScrollEnabled = drag == null) { page ->
+                                Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)) {
+                                    val ch = if (page == 0) cellH0 else cellH
+                                    if (page == 0 && widgetH > 0.dp) {
+                                        Box(Modifier.fillMaxWidth().height(widgetH).padding(8.dp)) {
+                                            ClockWidget(
+                                                style = settings.widget,
+                                                compact = settings.widgetSize == 1,
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .entrance(clock, (cols - 1) / 2f, -1f, (cols - 1) / 2f, (rows - 1) / 2f)
+                                                    .jiggle(editing, jiggleTime, 0.4f),
+                                            )
+                                            if (editing) {
+                                                RemoveBadge("Xóa widget", Modifier.align(Alignment.TopStart).offset((-8).dp, (-8).dp)) {
+                                                    askWidget = true
                                                 }
                                             }
                                         }
                                     }
+                                    val labels = settings.showLabels && ch - 38.dp >= 28.dp
+                                    val labelH = if (labels) 34.dp else 16.dp
+                                    val icon = maxOf(28.dp, minOf(settings.iconSize.dp, ch - labelH - 4.dp, cellW - 8.dp))
+                                    AppGrid(
+                                        apps = pages.getOrElse(page) { emptyList() },
+                                        cols = cols,
+                                        cellW = cellW,
+                                        cellH = ch,
+                                        modifier = Modifier.onGloballyPositioned { geometry.gridOrigins[page] = it.positionInRoot() },
+                                    ) { i, app ->
+                                        AppIcon(
+                                            app = app,
+                                            iconSize = icon,
+                                            showLabel = labels,
+                                            labelSize = if (cols >= 5) 11.sp else 12.sp,
+                                            editing = editing,
+                                            ghost = drag?.app?.key == app.key,
+                                            geometry = geometry,
+                                            modifier = Modifier
+                                                .entrance(clock, (i % cols).toFloat(), (i / cols).toFloat(), (cols - 1) / 2f, (rows - 1) / 2f)
+                                                .jiggle(editing, jiggleTime, i * 2.3f),
+                                            onLaunch = actions.launch,
+                                            onRemove = { askApp = it },
+                                        )
+                                    }
+                                }
+                            }
+                            PageDots(count = pagerPageCount.value, current = pager.currentPage)
+                        }
+                    }
+
+                    if (settings.dock) {
+                        Glass(
+                            shape = RoundedCornerShape(34.dp),
+                            modifier = Modifier
+                                .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
+                                .fillMaxWidth()
+                                .height(92.dp)
+                                .onGloballyPositioned { geometry.dock = it.boundsInRoot() }
+                                .entrance(clock, 1.5f, 7f, 1.5f, 2.5f),
+                        ) {
+                            Row(
+                                Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                shownDock.forEachIndexed { i, app ->
+                                    key(app.key) {
+                                        AppIcon(
+                                            app = app,
+                                            iconSize = minOf(settings.iconSize.dp, 64.dp),
+                                            showLabel = false,
+                                            labelSize = 12.sp,
+                                            editing = editing,
+                                            ghost = drag?.app?.key == app.key,
+                                            geometry = geometry,
+                                            modifier = Modifier.animatePlacement().jiggle(editing, jiggleTime, 7f + i * 2.3f),
+                                            onLaunch = actions.launch,
+                                            onRemove = { askApp = it },
+                                        )
+                                    }
                                 }
                             }
                         }
-                        PageDots(count = pages.size, current = pager.currentPage)
+                    } else {
+                        SideEffect { geometry.dock = null }
                     }
                 }
 
-                if (dock.isNotEmpty()) {
-                    Glass(
-                        shape = RoundedCornerShape(34.dp),
-                        modifier = Modifier
-                            .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
+                // Edit mode bar: Done on the left, settings gear on the right.
+                if (editing && !settingsOpen) {
+                    Row(
+                        Modifier
                             .fillMaxWidth()
-                            .height(92.dp)
-                            .entrance(clock, 1.5f, 7f, 1.5f, 2.5f),
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            dock.forEach { AppIcon(it, showLabel = false, modifier = Modifier, onLaunch = onLaunch) }
-                        }
+                        Box(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.18f))
+                                .border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape)
+                                .clickable(role = Role.Button) { editing = false }
+                                .padding(horizontal = 18.dp, vertical = 10.dp)
+                        ) { BasicText("Xong", style = TextStyle(Color.White, 15.sp, FontWeight.SemiBold)) }
+                        Spacer(Modifier.weight(1f))
+                        GlassIconButton(Glyph.GEAR, "Tùy chỉnh", { settingsOpen = true })
                     }
                 }
+
+                // The icon under the finger while dragging.
+                drag?.let { dd ->
+                    val size = with(density) { (settings.iconSize.dp * 1.1f).toPx() }
+                    Image(
+                        dd.app.icon,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .offset { IntOffset((dd.pointer.x - size / 2).roundToInt(), (dd.pointer.y - size / 2).roundToInt()) }
+                            .size(settings.iconSize.dp * 1.1f)
+                            .graphicsLayer {
+                                shadowElevation = 16.dp.toPx()
+                                shape = RoundedCornerShape(settings.iconSize.dp * 0.25f)
+                                alpha = 0.96f
+                            },
+                    )
+                }
+            }
+
+            if (search.value > 0f || searchOpen) {
+                SearchOverlay(
+                    progress = { search.value },
+                    open = searchOpen,
+                    apps = apps,
+                    suggestions = remember(apps, layout.launches.value, arrangement) {
+                        val counts = layout.launches.value
+                        val used = apps.filter { (counts[it.key] ?: 0) > 0 }.sortedByDescending { counts[it.key] ?: 0 }
+                        (used + arrangement.dock + arrangement.grid).distinctBy { it.key }.take(8)
+                    },
+                    onLaunch = { app ->
+                        val c = geometry.icons[app.key]
+                        val r = c?.let { AndroidRect(it.left.toInt(), it.top.toInt(), it.right.toInt(), it.bottom.toInt()) } ?: AndroidRect()
+                        actions.launch(app, r)
+                        closeSearch()
+                    },
+                    onWebSearch = { q ->
+                        actions.webSearch(q)
+                        closeSearch()
+                    },
+                    onClose = { closeSearch() },
+                )
+            }
+
+            toast?.let { t ->
+                GlassToast(
+                    toast = t,
+                    onUndo = { t.undo?.invoke(); toast = null },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(start = 16.dp, end = 16.dp, bottom = 124.dp)
+                        .fillMaxWidth(),
+                )
+            }
+
+            if (preview < 0.999f) {
+                SettingsSheet(
+                    settings = settings,
+                    autoRows = AutoRows.value,
+                    hiddenApps = hiddenApps,
+                    onChange = onSettings,
+                    onUnhide = { layout.unhide(it.key) },
+                    onPickWallpaper = actions.pickWallpaper,
+                    onResetWallpaper = actions.resetWallpaper,
+                    onClose = { settingsOpen = false },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(screenH - 40.dp - screenH * PREVIEW_SCALE - 36.dp)
+                        .graphicsLayer {
+                            val t = (1f - preview) / (1f - PREVIEW_SCALE)
+                            translationY = size.height * (1f - t)
+                        },
+                )
+            }
+
+            askApp?.let { app ->
+                GlassDialog(
+                    title = "Xóa “${app.label}”?",
+                    message = "Ẩn khỏi màn hình chính thì app vẫn còn trên máy, hiện lại trong Tùy chỉnh › App đã ẩn.",
+                    actions = listOf(
+                        DialogAction("Xóa khỏi màn hình chính", bold = true, onClick = {
+                            askApp = null
+                            layout.hide(app.key)
+                            toast = ToastMessage("Đã ẩn ${app.label} khỏi màn hình chính.") { layout.unhide(app.key) }
+                        }),
+                        DialogAction(
+                            if (app.system) "Gỡ cài đặt (app hệ thống)" else "Gỡ cài đặt app",
+                            color = Color(0xFFFF6B6B),
+                            enabled = !app.system,
+                            onClick = {
+                                askApp = null
+                                actions.uninstall(app)
+                            },
+                        ),
+                        DialogAction("Hủy", onClick = { askApp = null }),
+                    ),
+                )
+            }
+
+            if (askWidget) {
+                GlassDialog(
+                    title = "Xóa widget?",
+                    message = "Các app sẽ dồn lên chỗ trống. Thêm lại bất cứ lúc nào trong Tùy chỉnh › Widget.",
+                    actions = listOf(
+                        DialogAction("Xóa widget", color = Color(0xFFFF6B6B), bold = true, onClick = {
+                            askWidget = false
+                            val before = settings.widget
+                            onSettings(settings.copy(widget = WidgetStyle.NONE))
+                            toast = ToastMessage("Đã xóa widget.") { onSettings(settings.copy(widget = before)) }
+                        }),
+                        DialogAction("Hủy", onClick = { askWidget = false }),
+                    ),
+                )
             }
         }
     }
 }
 
-private fun paginate(apps: List<AppEntry>, firstPage: Int, perPage: Int): List<List<AppEntry>> {
-    val pages = mutableListOf(apps.take(firstPage))
-    pages += apps.drop(firstPage).chunked(perPage)
-    return pages
+private data class GestureInputs(val editing: Boolean, val blocked: Boolean, val page: Int)
+
+/** Rows the "auto" setting currently resolves to, shown in the settings sheet. */
+private val AutoRows = mutableStateOf(4)
+
+/** Fixed-cell grid. One parent for all items, so key() keeps each icon across reorders. */
+@Composable
+private fun AppGrid(
+    apps: List<AppEntry>,
+    cols: Int,
+    cellW: Dp,
+    cellH: Dp,
+    modifier: Modifier,
+    item: @Composable (Int, AppEntry) -> Unit,
+) {
+    Layout(
+        modifier = modifier,
+        content = {
+            apps.forEachIndexed { i, app ->
+                key(app.key) {
+                    Box(Modifier.animatePlacement(), contentAlignment = Alignment.Center) { item(i, app) }
+                }
+            }
+        },
+    ) { measurables, constraints ->
+        val w = cellW.roundToPx()
+        val h = cellH.roundToPx()
+        val placeables = measurables.map { it.measure(Constraints.fixed(w, h)) }
+        val rows = (placeables.size + cols - 1) / cols
+        layout(constraints.maxWidth, rows * h) {
+            placeables.forEachIndexed { i, p -> p.place((i % cols) * w, (i / cols) * h) }
+        }
+    }
 }
 
 @Composable
 private fun AppIcon(
     app: AppEntry,
+    iconSize: Dp,
     showLabel: Boolean,
+    labelSize: androidx.compose.ui.unit.TextUnit,
+    editing: Boolean,
+    ghost: Boolean,
+    geometry: Geometry,
     modifier: Modifier,
-    onLaunch: (AppEntry, Rect) -> Unit,
+    onLaunch: (AppEntry, AndroidRect) -> Unit,
+    onRemove: (AppEntry) -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
-    val bounds = remember { Rect() }
+    val bounds = remember { AndroidRect() }
+    DisposableEffect(app.key) { onDispose { geometry.icons.remove(app.key) } }
+
     Column(
         modifier
-            .width(76.dp)
+            .graphicsLayer { if (ghost) alpha = 0f }
             .onGloballyPositioned {
-                val b = it.boundsInWindow()
+                val b = it.boundsInRoot()
+                geometry.icons[app.key] = b
                 bounds.set(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
             }
-            .clickable(interactionSource = source, indication = null) { onLaunch(app, Rect(bounds)) },
+            .clickable(enabled = !editing, interactionSource = source, indication = null, onClickLabel = app.label) {
+                onLaunch(app, AndroidRect(bounds))
+            },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Image(
-            bitmap = app.icon,
-            contentDescription = if (showLabel) null else app.label,
-            modifier = Modifier
-                .size(60.dp)
-                .graphicsLayer { alpha = if (pressed) 0.6f else 1f },
-        )
+        Box {
+            Image(
+                bitmap = app.icon,
+                contentDescription = if (showLabel) null else app.label,
+                modifier = Modifier
+                    .size(iconSize)
+                    .graphicsLayer { alpha = if (pressed) 0.6f else 1f },
+            )
+            if (editing) {
+                RemoveBadge("Xóa ${app.label}", Modifier.align(Alignment.TopStart).offset((-7).dp, (-7).dp)) { onRemove(app) }
+            }
+        }
         if (showLabel) {
             Spacer(Modifier.height(6.dp))
             BasicText(
                 text = app.label,
-                style = LabelStyle,
+                style = LabelStyle.copy(fontSize = labelSize),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 2.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun RemoveBadge(description: String, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier
+            .size(26.dp)
+            .clip(CircleShape)
+            .background(Color(0xB8282C3A))
+            .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText("−", style = TextStyle(Color.White, 18.sp, FontWeight.SemiBold))
     }
 }
 
@@ -269,7 +846,10 @@ private val LabelStyle = TextStyle(
 
 @Composable
 private fun PageDots(count: Int, current: Int) {
-    if (count < 2) return
+    if (count < 2) {
+        Spacer(Modifier.height(19.dp))
+        return
+    }
     Row(
         Modifier.fillMaxWidth().padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.Center,
@@ -287,7 +867,7 @@ private fun PageDots(count: Int, current: Int) {
 }
 
 @Composable
-private fun ClockWidget(modifier: Modifier) {
+private fun ClockWidget(style: WidgetStyle, compact: Boolean, modifier: Modifier) {
     val context = LocalContext.current
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) {
@@ -297,31 +877,51 @@ private fun ClockWidget(modifier: Modifier) {
         }
     }
     val locale = Locale.getDefault()
-    val weekday = now.format(DateTimeFormatter.ofPattern("EEEE", locale))
-        .replaceFirstChar { it.titlecase(locale) }
-    val month = now.format(DateTimeFormatter.ofPattern("MMMM, yyyy", locale))
-    val timePattern = if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm"
-    val time = now.format(DateTimeFormatter.ofPattern(timePattern, locale))
+    val weekday = now.format(DateTimeFormatter.ofPattern("EEEE", locale)).replaceFirstChar { it.titlecase(locale) }
+    val dayMonth = now.format(DateTimeFormatter.ofPattern("d MMMM", locale))
+    val monthYear = now.format(DateTimeFormatter.ofPattern("MMMM, yyyy", locale))
+    val time = now.format(DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm", locale))
+    val showClock = style != WidgetStyle.DATE
+    val showDate = style != WidgetStyle.CLOCK
+    val soft = Color.White.copy(alpha = 0.85f)
 
     Glass(shape = RoundedCornerShape(28.dp), modifier = modifier) {
-        Row(
-            Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
-                BasicText(weekday, style = TextStyle(Color.White.copy(alpha = 0.85f), 14.sp, FontWeight.SemiBold))
-                BasicText(now.dayOfMonth.toString(), style = TextStyle(Color.White, 52.sp, FontWeight.Light))
-                BasicText(month, style = TextStyle(Color.White.copy(alpha = 0.85f), 13.sp))
-            }
-            Column(
-                Modifier.fillMaxHeight(),
-                verticalArrangement = Arrangement.Bottom,
-                horizontalAlignment = Alignment.End,
+        if (compact) {
+            Row(
+                Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                BasicText(
-                    time,
-                    style = TextStyle(Color.White, 44.sp, FontWeight.Medium, fontFeatureSettings = "tnum"),
-                )
+                Column {
+                    BasicText(weekday, style = TextStyle(soft, 13.sp, FontWeight.SemiBold))
+                    if (showDate) BasicText(dayMonth, style = TextStyle(Color.White, 18.sp, FontWeight.Medium))
+                }
+                if (showClock) BasicText(time, style = TextStyle(Color.White, 34.sp, FontWeight.Medium, fontFeatureSettings = "tnum"))
+            }
+            return@Glass
+        }
+        when (style) {
+            WidgetStyle.CLOCK -> Column(
+                Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                BasicText("$weekday, $dayMonth", style = TextStyle(soft, 14.sp, FontWeight.SemiBold))
+                BasicText(time, style = TextStyle(Color.White, 64.sp, FontWeight.Normal, fontFeatureSettings = "tnum"))
+            }
+            else -> Row(
+                Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+                    BasicText(weekday, style = TextStyle(soft, 14.sp, FontWeight.SemiBold))
+                    BasicText(now.dayOfMonth.toString(), style = TextStyle(Color.White, 52.sp, FontWeight.Light))
+                    BasicText(monthYear, style = TextStyle(soft, 13.sp))
+                }
+                if (showClock) {
+                    Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.Bottom, horizontalAlignment = Alignment.End) {
+                        BasicText(time, style = TextStyle(Color.White, 44.sp, FontWeight.Medium, fontFeatureSettings = "tnum"))
+                    }
+                }
             }
         }
     }

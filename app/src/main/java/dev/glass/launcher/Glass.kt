@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -45,6 +46,11 @@ class WallpaperLayer(
 )
 
 val LocalWallpaper = staticCompositionLocalOf<WallpaperLayer?> { null }
+
+/** Tunable look of every glass panel, from the settings. */
+data class GlassStyle(val blur: Dp = 28.dp, val opacity: Float = 0.14f, val dim: Float = 0.12f)
+
+val LocalGlassStyle = staticCompositionLocalOf { GlassStyle() }
 
 /** Extra scale so the parallax shift never shows an edge. */
 private const val BASE_SCALE = 1.08f
@@ -76,6 +82,7 @@ fun DrawScope.drawWallpaper(layer: WallpaperLayer, origin: Offset) {
 /** Full-screen wallpaper with an optional (animated) blur and a light dim for icon legibility. */
 @Composable
 fun WallpaperView(layer: WallpaperLayer, blurPx: () -> Float) {
+    val dim = LocalGlassStyle.current.dim
     Box(
         Modifier
             .fillMaxSize()
@@ -87,7 +94,7 @@ fun WallpaperView(layer: WallpaperLayer, blurPx: () -> Float) {
             }
             .drawBehind {
                 drawWallpaper(layer, Offset.Zero)
-                drawRect(Color.Black.copy(alpha = 0.12f))
+                if (dim > 0f) drawRect(Color.Black.copy(alpha = dim))
             }
     )
 }
@@ -97,9 +104,12 @@ fun WallpaperView(layer: WallpaperLayer, blurPx: () -> Float) {
 fun Glass(
     shape: Shape,
     modifier: Modifier = Modifier,
+    /** Overrides the white tint, e.g. a darker sheet for readable settings text. */
+    tint: Color? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val layer = LocalWallpaper.current
+    val style = LocalGlassStyle.current
     val origin = remember { mutableStateOf(Offset.Zero) }
     Box(
         modifier
@@ -110,14 +120,14 @@ fun Glass(
             Box(
                 Modifier
                     .matchParentSize()
-                    .then(if (CanBlur) Modifier.blur(28.dp, BlurredEdgeTreatment.Rectangle) else Modifier)
+                    .then(if (CanBlur && style.blur > 0.dp) Modifier.blur(style.blur, BlurredEdgeTreatment.Rectangle) else Modifier)
                     .drawBehind { drawWallpaper(layer, origin.value) }
             )
         }
         Box(
             Modifier
                 .matchParentSize()
-                .background(Color.White.copy(alpha = if (CanBlur) 0.14f else 0.24f))
+                .background(tint ?: Color.White.copy(alpha = if (CanBlur) style.opacity else (style.opacity + 0.10f).coerceAtMost(0.5f)))
                 .border(1.dp, Color.White.copy(alpha = 0.28f), shape)
         )
         content()
