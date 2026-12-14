@@ -458,7 +458,8 @@ fun HomeScreen(
                         }
                 ) {
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                        val pageH = maxHeight - GRID_TOP - GRID_BOTTOM
+                        // The search button / page dots row sits below the pager in this same box.
+                        val pageH = maxHeight - INDICATOR_H - GRID_TOP - GRID_BOTTOM
                         val pageW = maxWidth - 28.dp
                         val widgetH = if (settings.widget != WidgetStyle.NONE) {
                             LauncherSettings.WIDGET_HEIGHTS[settings.widgetSize - 1].dp
@@ -913,7 +914,7 @@ private fun SearchOrDots(
     val showsButton = t < 0.5f
     LaunchedEffect(showsButton) { if (!showsButton) onBounds(null) }
 
-    Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxWidth().height(INDICATOR_H), contentAlignment = Alignment.Center) {
         if (t < 1f) {
             Glass(
                 shape = RoundedCornerShape(15.dp),
@@ -1029,8 +1030,10 @@ data class HomeIntent(val id: Int, val alreadyHome: Boolean)
 
 // Spacing of the app area, from the Home artboard on the design canvas.
 /** Below the status bar, above the widget (or the first row). */
-private val GRID_TOP = 20.dp
-/** Below the last row, above the page dots. */
-private val GRID_BOTTOM = 24.dp
+private val GRID_TOP = 32.dp
+/** Below the last row, above the search button. */
+private val GRID_BOTTOM = 32.dp
 /** Extra space between the widget and the first row (the widget box already has 8 dp inside). */
 private val WIDGET_GAP = 20.dp
+/** The row with the search button or page dots, between the pages and the dock. */
+private val INDICATOR_H = 44.dp
