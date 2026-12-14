@@ -67,7 +67,9 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -131,21 +133,29 @@ fun Modifier.carryApp(
     onMove: (Offset) -> Unit,
     onDrop: () -> Unit,
 ): Modifier {
-    val origin = remember { mutableStateOf(Offset.Zero) }
+    // Only the coordinates are kept: the root position is worked out when a drag starts,
+    // not on every frame the library slides or scrolls.
+    val coords = remember { Coords() }
     val pickUp by rememberUpdatedState(onPickUp)
     val move by rememberUpdatedState(onMove)
     val drop by rememberUpdatedState(onDrop)
     return this
-        .onGloballyPositioned { origin.value = it.positionInRoot() }
+        .onPlaced { coords.c = it }
         .pointerInput(app.key) {
             var at = Offset.Zero
             detectDragGesturesAfterLongPress(
-                onDragStart = { p -> at = origin.value + p; pickUp(app, at) },
+                onDragStart = { p -> at = coords.root() + p; pickUp(app, at) },
                 onDrag = { change, amount -> change.consume(); at += amount; move(at) },
                 onDragEnd = { drop() },
                 onDragCancel = { drop() },
             )
         }
+}
+
+/** Where a composable sits, kept without state: read only when needed (a drag, an opening group). */
+private class Coords(var c: LayoutCoordinates? = null) {
+    fun root(): Offset = c?.takeIf { it.isAttached }?.positionInRoot() ?: Offset.Zero
+    fun bounds(): Rect? = c?.takeIf { it.isAttached }?.boundsInRoot()
 }
 
 private val Soft = Color.White.copy(alpha = 0.75f)
@@ -169,9 +179,13 @@ fun AppLibrary(
     onDrop: () -> Unit,
 ) {
     val groups = remember(apps, launches) { groupApps(apps, launches) }
+    val launchNow by rememberUpdatedState(onLaunch)
+    val pickUpNow by rememberUpdatedState(onPickUp)
+    val moveNow by rememberUpdatedState(onDragMove)
+    val dropNow by rememberUpdatedState(onDrop)
     var expanded by remember { mutableStateOf<AppGroup?>(null) }
     // Opening a group zooms its sheet out of the tile (and back in on close), like iOS.
-    val tiles = remember { mutableMapOf<String, Rect>() }
+    val tiles = remember { mutableMapOf<String, Coords>() }
     val zoom = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     fun expand(g: AppGroup) {
@@ -207,10 +221,13 @@ fun AppLibrary(
     }
     // Picking an app up must not remove what holds the gesture (the sheet, the list): the library
     // just slides away (progress drops to 0) and is reset when it leaves after the drop.
-    fun pickUp(app: AppEntry, p: Offset) {
-        keyboard?.hide()
-        onPickUp(app, p)
-    }
+    val pickUp: (AppEntry, Offset) -> Unit = remember { { app, p -> keyboard?.hide(); pickUpNow(app, p) } }
+    val launch: (AppEntry) -> Unit = remember { { launchNow(it) } }
+    val dragMove: (Offset) -> Unit = remember { { moveNow(it) } }
+    val drop: () -> Unit = remember { { dropNow() } }
+    val expandFn: (AppGroup) -> Unit = remember { { expand(it) } }
+    val onTile: (String, LayoutCoordinates) -> Unit = remember { { key, c -> tiles.getOrPut(key) { Coords() }.c = c } }
+    val pullOpen: () -> Unit = remember { { searching = true } }
 
     BackHandler(enabled = expanded != null || searching) {
         if (expanded != null) collapse() else stopSearch()
@@ -284,24 +301,24 @@ fun AppLibrary(
             }
 
             if (searching) {
-                AllApps(apps, query, onLaunch = { keyboard?.hide(); onLaunch(it) }, ::pickUp, onDragMove, onDrop)
+                AllApps(apps, query, onLaunch = { keyboard?.hide(); launch(it) }, pickUp, dragMove, drop)
             } else {
                 Groups(
                     groups,
-                    onLaunch = onLaunch,
-                    onExpand = ::expand,
-                    onTile = { name, r -> tiles[name] = r },
+                    onLaunch = launch,
+                    onExpand = expandFn,
+                    onTile = onTile,
                     openName = expanded?.name,
-                    onPullOpen = { searching = true },
-                    pickUp = ::pickUp,
-                    onDragMove = onDragMove,
-                    onDrop = onDrop,
+                    onPullOpen = pullOpen,
+                    pickUp = pickUp,
+                    onDragMove = dragMove,
+                    onDrop = drop,
                 )
             }
         }
 
         expanded?.let { g ->
-            ExpandedGroup(g, tiles, { zoom.value }, progress, onClose = ::collapse, onLaunch = onLaunch, ::pickUp, onDragMove, onDrop)
+            ExpandedGroup(g, tiles, { zoom.value }, progress, onClose = ::collapse, onLaunch = launch, pickUp, dragMove, drop)
         }
     }
 }
@@ -311,7 +328,7 @@ private fun Groups(
     groups: List<AppGroup>,
     onLaunch: (AppEntry) -> Unit,
     onExpand: (AppGroup) -> Unit,
-    onTile: (String, Rect) -> Unit,
+    onTile: (String, LayoutCoordinates) -> Unit,
     openName: String?,
     onPullOpen: () -> Unit,
     pickUp: (AppEntry, Offset) -> Unit,
@@ -387,7 +404,7 @@ private fun GroupTile(
     hidden: Boolean,
     onLaunch: (AppEntry) -> Unit,
     onExpand: (AppGroup) -> Unit,
-    onTile: (String, Rect) -> Unit,
+    onTile: (String, LayoutCoordinates) -> Unit,
     pickUp: (AppEntry, Offset) -> Unit,
     onDragMove: (Offset) -> Unit,
     onDrop: () -> Unit,
@@ -402,7 +419,7 @@ private fun GroupTile(
     val bigApps = if (more) g.apps.take(3) else g.apps.take(4)
 
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Glass(RoundedCornerShape(34.dp), Modifier.size(tileW).onGloballyPositioned { onTile(g.name, it.boundsInRoot()) }) {
+        Glass(RoundedCornerShape(34.dp), Modifier.size(tileW)) {
             Column(
                 Modifier.graphicsLayer { alpha = if (hidden) 0f else 1f }.padding(pad),
                 verticalArrangement = Arrangement.spacedBy(gap),
@@ -418,7 +435,7 @@ private fun GroupTile(
                                     contentDescription = app.label,
                                     modifier = Modifier
                                         .size(big)
-                                        .onGloballyPositioned { onTile("${g.name}#$i", it.boundsInRoot()) }
+                                        .onPlaced { onTile("${g.name}#$i", it) }
                                         .carryApp(app, pickUp, onDragMove, onDrop)
                                         .clickable(role = Role.Button) { onLaunch(app) },
                                 )
@@ -437,7 +454,7 @@ private fun GroupTile(
                                                     contentDescription = null,
                                                     modifier = Modifier
                                                         .size(small)
-                                                        .onGloballyPositioned { onTile("${g.name}#${3 + k}", it.boundsInRoot()) },
+                                                        .onPlaced { onTile("${g.name}#${3 + k}", it) },
                                                 )
                                             }
                                         }
@@ -474,8 +491,9 @@ private fun AllApps(
     onDragMove: (Offset) -> Unit,
     onDrop: () -> Unit,
 ) {
+    val folded = remember(apps) { apps.associate { it.key to fold(it.label) } }
     val q = fold(query.trim())
-    val shown = remember(apps, q) { apps.filter { q.isEmpty() || fold(it.label).contains(q) } }
+    val shown = remember(apps, q) { apps.filter { q.isEmpty() || folded[it.key].orEmpty().contains(q) } }
     LazyColumn(
         Modifier
             .fillMaxSize()
@@ -493,8 +511,8 @@ private fun AllApps(
         }
         items(shown.size, key = { shown[it].key }) { i ->
             val app = shown[i]
-            val letter = fold(app.label).firstOrNull()?.uppercaseChar() ?: '#'
-            val prev = shown.getOrNull(i - 1)?.let { fold(it.label).firstOrNull()?.uppercaseChar() }
+            val letter = folded[app.key]?.firstOrNull()?.uppercaseChar() ?: '#'
+            val prev = shown.getOrNull(i - 1)?.let { folded[it.key]?.firstOrNull()?.uppercaseChar() }
             Column {
                 if (letter != prev) {
                     BasicText(
@@ -530,7 +548,7 @@ private fun AllApps(
 @Composable
 private fun ExpandedGroup(
     g: AppGroup,
-    sources: Map<String, Rect>,
+    sources: Map<String, Coords>,
     zoom: () -> Float,
     progress: () -> Float,
     onClose: () -> Unit,
@@ -609,7 +627,7 @@ private fun ExpandedGroup(
 
 /** One app in an opened group, flying between its spot in the tile ([source]) and the grid. */
 @Composable
-private fun FlyingApp(app: AppEntry, source: Rect?, corner: Rect?, zoom: () -> Float, modifier: Modifier) {
+private fun FlyingApp(app: AppEntry, source: Coords?, corner: Coords?, zoom: () -> Float, modifier: Modifier) {
     val target = remember { mutableStateOf<Rect?>(null) }
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Image(
@@ -621,7 +639,8 @@ private fun FlyingApp(app: AppEntry, source: Rect?, corner: Rect?, zoom: () -> F
                 .graphicsLayer {
                     val p = zoom()
                     val to = target.value
-                    val from = source ?: corner
+                    // Only read while flying (zoom is animating), so this runs during the animation alone.
+                    val from = if (p < 1f) (source ?: corner)?.bounds() else null
                     if (to != null && from != null && to.width > 0f) {
                         val sc = lerp(from.width / to.width, 1f, p)
                         scaleX = sc
