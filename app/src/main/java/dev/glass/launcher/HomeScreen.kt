@@ -500,7 +500,25 @@ fun HomeScreen(
                         val cellH0 = gridH0 / rows
                         val cellH = pageH / rows
 
-                        val pages = shownGrid.chunked(perPage).ifEmpty { listOf(emptyList()) }
+                        // Pages with no app left (apps removed or hidden) go away, like iOS; not while
+                        // arranging, so a page does not vanish under the finger. They are skipped right
+                        // here when drawn, and taken out of the saved order below.
+                        val settled = drag == null && !editing && apps.isNotEmpty()
+                        val pages = shownGrid.chunked(perPage)
+                            .let { all -> if (settled) all.filterIndexed { i, pg -> i == 0 || pg.any { it != null } } else all }
+                            .ifEmpty { listOf(emptyList()) }
+                        LaunchedEffect(settled, perPage, arrangement.slots) {
+                            if (!settled) return@LaunchedEffect
+                            val hidden = layout.hidden.value
+                            val inDock = if (settings.dock) arrangement.dock.map { it.key }.toSet() else emptySet()
+                            withoutEmptyPages(
+                                arrangement.slots,
+                                perPage,
+                                inGrid = { it !in inDock },
+                                visible = { it in byKey && it !in hidden },
+                                hidden = hidden,
+                            )?.let { layout.setOrder(it) }
+                        }
                         // While dragging, an empty page after the last lets you start a new one.
                         // Past the last page: the app library (not while editing), or while dragging, an empty page.
                         val withLibrary = drag == null && !editing

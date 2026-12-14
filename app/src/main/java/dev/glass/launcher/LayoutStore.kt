@@ -90,3 +90,23 @@ fun arrange(
         slots = slots,
     )
 }
+
+/**
+ * The saved order with every home page that shows no app taken out, like iOS. Removed apps leave
+ * empty slots so the others stay put, but a page made only of such slots (or of hidden apps) is
+ * still a page. Hidden apps on a dropped page keep their place in the order after the kept pages.
+ * Null when no page is empty. [inGrid] is false for keys shown in the dock instead of the grid.
+ */
+fun withoutEmptyPages(
+    slots: List<String>,
+    perPage: Int,
+    inGrid: (String) -> Boolean,
+    visible: (String) -> Boolean,
+    hidden: Set<String>,
+): List<String>? {
+    if (perPage <= 0) return null
+    val pages = slots.filter(inGrid).chunked(perPage)
+    val (kept, empty) = pages.partition { page -> page.any(visible) }
+    if (empty.isEmpty()) return null
+    return kept.flatten() + empty.flatten().filter { it in hidden } + slots.filterNot(inGrid)
+}
