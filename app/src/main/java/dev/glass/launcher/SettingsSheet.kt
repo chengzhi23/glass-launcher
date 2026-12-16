@@ -55,6 +55,11 @@ fun SettingsSheet(
     onUnhide: (AppEntry) -> Unit,
     onPickWallpaper: () -> Unit,
     onResetWallpaper: () -> Unit,
+    onAddWidget: () -> Unit,
+    /** Hides every app on the home pages (not the dock); asks first. */
+    onHideAll: () -> Unit,
+    /** Apps on the home pages now, for the button; 0 disables it. */
+    shownApps: Int,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -112,23 +117,22 @@ fun SettingsSheet(
                 Toggle("Hiện tên app", settings.showLabels) { onChange(settings.copy(showLabels = it)) }
 
                 Section("Widget")
-                Choice(
-                    options = listOf(
-                        WidgetStyle.CLOCK_DATE to "Giờ + ngày",
-                        WidgetStyle.CLOCK to "Giờ",
-                        WidgetStyle.DATE to "Ngày",
-                        WidgetStyle.NONE to "Ẩn",
-                    ),
-                    selected = settings.widget,
-                ) { onChange(settings.copy(widget = it)) }
-                if (settings.widget != WidgetStyle.NONE) {
-                    Stepper(
-                        "Cỡ widget",
-                        listOf("Nhỏ", "Vừa", "Lớn")[settings.widgetSize - 1],
-                        LauncherSettings.WIDGET_SIZE,
-                        settings.widgetSize,
-                    ) { onChange(settings.copy(widgetSize = it)) }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .clickable(role = Role.Button, onClick = onAddWidget),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    BasicText("Thêm widget", modifier = Modifier.weight(1f), style = TextStyle(Text, 16.sp))
+                    StrokeIcon(Glyph.CHEVRON, 18.dp, Muted, 2f)
                 }
+                BasicText(
+                    "Để xóa widget: nhấn giữ màn hình chính rồi bấm nút − trên widget.",
+                    modifier = Modifier.padding(bottom = 4.dp),
+                    style = TextStyle(Muted, 13.sp),
+                )
 
                 Section("Dock")
                 Toggle("Hiện dock", settings.dock) { onChange(settings.copy(dock = it)) }
@@ -149,6 +153,17 @@ fun SettingsSheet(
                     )
                     StrokeIcon(Glyph.CHEVRON, 18.dp, Muted, 2f)
                 }
+
+                Pill(
+                    if (shownApps > 0) "Ẩn tất cả app khỏi màn hình chính" else "Màn hình chính không còn app",
+                    { if (shownApps > 0) onHideAll() },
+                    Modifier.fillMaxWidth().padding(top = 10.dp),
+                )
+                BasicText(
+                    "Màn hình chính chỉ còn widget và dock. Sau đó kéo app từ Thư viện ứng dụng hoặc Tìm kiếm ra để đặt lại từng app.",
+                    modifier = Modifier.padding(top = 8.dp),
+                    style = TextStyle(Muted, 13.sp),
+                )
 
                 Section("Kính & hình nền")
                 Stepper("Độ mờ kính", "${settings.blur}", LauncherSettings.BLUR, settings.blur, step = 4) {

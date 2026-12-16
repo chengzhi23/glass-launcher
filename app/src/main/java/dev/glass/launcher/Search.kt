@@ -142,7 +142,8 @@ fun SearchOverlay(
     /** Long press on an app, then drag: carry it to the home screen. Positions in root coordinates. */
     onPickUp: (AppEntry, Offset) -> Unit = { _, _ -> },
     onDragMove: (Offset) -> Unit = {},
-    onDrop: () -> Unit = {},
+    /** The app was let go; cancelled: the gesture was interrupted, nothing moves. */
+    onDrop: (cancelled: Boolean) -> Unit = {},
 ) {
     var query by remember { mutableStateOf("") }
     val barSlot = remember { mutableStateOf<Rect?>(null) }
@@ -221,8 +222,8 @@ fun SearchOverlay(
                         at += amount
                         dragMove(at)
                     },
-                    onDragEnd = { drop() },
-                    onDragCancel = { drop() },
+                    onDragEnd = { drop(false) },
+                    onDragCancel = { drop(true) },
                 )
             }
     }

@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
     <!-- The news screen: the daily digest and its article pictures. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The weather widget: the weather where the phone roughly is (asked for when it is added). -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
     <!-- Package visibility (Android 11+): apps in the grid and the default apps for the dock. -->
     <queries>
@@ -28,6 +30,10 @@
         </intent>
         <intent>
             <action android:name="android.media.action.STILL_IMAGE_CAMERA" />
+        </intent>
+        <!-- The clock widget opens the phone's alarms. -->
+        <intent>
+            <action android:name="android.intent.action.SHOW_ALARMS" />
         </intent>
     </queries>
 

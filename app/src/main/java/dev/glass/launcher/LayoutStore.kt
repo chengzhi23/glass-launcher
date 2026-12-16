@@ -45,6 +45,16 @@ class LayoutStore(context: Context) {
         put("hidden", hidden.value)
     }
 
+    fun hideAll(keys: Collection<String>) {
+        hidden.value = hidden.value + keys
+        put("hidden", hidden.value)
+    }
+
+    fun unhideAll(keys: Collection<String>) {
+        hidden.value = hidden.value - keys.toSet()
+        put("hidden", hidden.value)
+    }
+
     fun unhide(key: String) {
         hidden.value = hidden.value - key
         put("hidden", hidden.value)
@@ -92,21 +102,41 @@ fun arrange(
 }
 
 /**
- * The saved order with every home page that shows no app taken out, like iOS. Removed apps leave
- * empty slots so the others stay put, but a page made only of such slots (or of hidden apps) is
- * still a page. Hidden apps on a dropped page keep their place in the order after the kept pages.
- * Null when no page is empty. [inGrid] is false for keys shown in the dock instead of the grid.
+ * The grid slots split into home pages: page p holds [capacity] (p) slots (fewer rows where widgets
+ * sit at the top). The last page may be short.
+ */
+fun <T> splitPages(slots: List<T>, capacity: (Int) -> Int): List<List<T>> {
+    val pages = ArrayList<List<T>>()
+    var i = 0
+    var p = 0
+    while (i < slots.size && p < 1000) {
+        val cap = capacity(p).coerceAtLeast(0)
+        pages += slots.subList(i, minOf(i + cap, slots.size))
+        i += cap
+        p++
+    }
+    return pages
+}
+
+/**
+ * The saved order with every home page that shows no app and no widget taken out, like iOS.
+ * Removed apps leave empty slots so the others stay put, but a page made only of such slots (or of
+ * hidden apps) is still a page. Hidden apps on a dropped page keep their place in the order after
+ * the kept pages. Returns the new order and the indices of the dropped pages, or null when no page
+ * is empty. [inGrid] is false for keys shown in the dock instead of the grid.
  */
 fun withoutEmptyPages(
     slots: List<String>,
-    perPage: Int,
+    capacity: (Int) -> Int,
+    hasWidgets: (Int) -> Boolean,
     inGrid: (String) -> Boolean,
     visible: (String) -> Boolean,
     hidden: Set<String>,
-): List<String>? {
-    if (perPage <= 0) return null
-    val pages = slots.filter(inGrid).chunked(perPage)
-    val (kept, empty) = pages.partition { page -> page.any(visible) }
-    if (empty.isEmpty()) return null
-    return kept.flatten() + empty.flatten().filter { it in hidden } + slots.filterNot(inGrid)
+): Pair<List<String>, List<Int>>? {
+    val pages = splitPages(slots.filter(inGrid), capacity)
+    val dropped = pages.indices.filter { i -> !hasWidgets(i) && pages[i].none(visible) }
+    if (dropped.isEmpty()) return null
+    val kept = pages.filterIndexed { i, _ -> i !in dropped }
+    val order = kept.flatten() + dropped.flatMap { pages[it] }.filter { it in hidden } + slots.filterNot(inGrid)
+    return order to dropped
 }

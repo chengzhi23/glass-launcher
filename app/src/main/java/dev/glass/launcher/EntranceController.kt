@@ -12,7 +12,11 @@ import androidx.core.content.ContextCompat
  * The "safe way" unlock: the real (Samsung) lock screen does authentication and its own
  * dismiss animation. The launcher only:
  *  - goes to its waiting pose (p = 0) when the screen turns off, and
- *  - plays its entrance once the system reports the device is unlocked.
+ *  - plays its entrance as soon as the device is unlocked.
+ *
+ * USER_PRESENT alone comes late on Samsung (after One UI's own unlock animation), so the
+ * entrance also starts when the launcher window gets focus with the keyguard already gone,
+ * which happens as the lock screen starts to leave. Whichever comes first wins.
  */
 sealed interface Entrance {
     data object Idle : Entrance
@@ -44,11 +48,15 @@ class EntranceController(private val context: Context) {
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
     }
 
-    /** Covers a missed USER_PRESENT, e.g. when the launcher was not running at unlock. */
-    fun onResume() {
-        val keyguard = context.getSystemService(KeyguardManager::class.java)
+    private val keyguard get() = context.getSystemService(KeyguardManager::class.java)
+
+    /** The launcher window got focus: if the keyguard is already gone, this is the unlock. */
+    fun onWindowFocus() {
         if (state.value == Entrance.Armed && keyguard?.isKeyguardLocked == false) play()
     }
+
+    /** Covers a missed USER_PRESENT, e.g. when the launcher was not running at unlock. */
+    fun onResume() = onWindowFocus()
 
     private fun play() {
         if (state.value != Entrance.Armed) return

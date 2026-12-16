@@ -45,6 +45,8 @@ class AppRepository(private val context: Context, private val scope: CoroutineSc
     val all = mutableStateOf<List<AppEntry>>(emptyList())
     /** Default phone / messages / browser / camera, used until the user arranges the dock. */
     val defaultDock = mutableStateOf<List<String>>(emptyList())
+    /** The first list has arrived (an empty [all] before that means "not yet", not "no apps"). */
+    val loaded = mutableStateOf(false)
 
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
     private var job: Job? = null
@@ -68,6 +70,7 @@ class AppRepository(private val context: Context, private val scope: CoroutineSc
             val (apps, dock) = withContext(Dispatchers.Default) { query() }
             all.value = apps
             defaultDock.value = dock
+            loaded.value = true
         }
     }
 

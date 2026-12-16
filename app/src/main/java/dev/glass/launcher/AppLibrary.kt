@@ -131,7 +131,7 @@ fun Modifier.carryApp(
     app: AppEntry,
     onPickUp: (AppEntry, Offset) -> Unit,
     onMove: (Offset) -> Unit,
-    onDrop: () -> Unit,
+    onDrop: (cancelled: Boolean) -> Unit,
 ): Modifier {
     // Only the coordinates are kept: the root position is worked out when a drag starts,
     // not on every frame the library slides or scrolls.
@@ -146,8 +146,8 @@ fun Modifier.carryApp(
             detectDragGesturesAfterLongPress(
                 onDragStart = { p -> at = coords.root() + p; pickUp(app, at) },
                 onDrag = { change, amount -> change.consume(); at += amount; move(at) },
-                onDragEnd = { drop() },
-                onDragCancel = { drop() },
+                onDragEnd = { drop(false) },
+                onDragCancel = { drop(true) },
             )
         }
 }
@@ -176,7 +176,7 @@ fun AppLibrary(
     onSwipeEnd: (Float) -> Unit,
     onPickUp: (AppEntry, Offset) -> Unit,
     onDragMove: (Offset) -> Unit,
-    onDrop: () -> Unit,
+    onDrop: (cancelled: Boolean) -> Unit,
 ) {
     val groups = remember(apps, launches) { groupApps(apps, launches) }
     val launchNow by rememberUpdatedState(onLaunch)
@@ -224,7 +224,7 @@ fun AppLibrary(
     val pickUp: (AppEntry, Offset) -> Unit = remember { { app, p -> keyboard?.hide(); pickUpNow(app, p) } }
     val launch: (AppEntry) -> Unit = remember { { launchNow(it) } }
     val dragMove: (Offset) -> Unit = remember { { moveNow(it) } }
-    val drop: () -> Unit = remember { { dropNow() } }
+    val drop: (Boolean) -> Unit = remember { { c -> dropNow(c) } }
     val expandFn: (AppGroup) -> Unit = remember { { expand(it) } }
     val onTile: (String, LayoutCoordinates) -> Unit = remember { { key, c -> tiles.getOrPut(key) { Coords() }.c = c } }
     val pullOpen: () -> Unit = remember { { searching = true } }
@@ -333,7 +333,7 @@ private fun Groups(
     onPullOpen: () -> Unit,
     pickUp: (AppEntry, Offset) -> Unit,
     onDragMove: (Offset) -> Unit,
-    onDrop: () -> Unit,
+    onDrop: (cancelled: Boolean) -> Unit,
 ) {
     // Swipe down while at the top: the groups follow the finger, past ~70 dp the A–Z list opens.
     val pull = remember { mutableFloatStateOf(0f) }
@@ -407,7 +407,7 @@ private fun GroupTile(
     onTile: (String, LayoutCoordinates) -> Unit,
     pickUp: (AppEntry, Offset) -> Unit,
     onDragMove: (Offset) -> Unit,
-    onDrop: () -> Unit,
+    onDrop: (cancelled: Boolean) -> Unit,
 ) {
     val pad = 14.dp
     val gap = 11.dp
@@ -489,7 +489,7 @@ private fun AllApps(
     onLaunch: (AppEntry) -> Unit,
     pickUp: (AppEntry, Offset) -> Unit,
     onDragMove: (Offset) -> Unit,
-    onDrop: () -> Unit,
+    onDrop: (cancelled: Boolean) -> Unit,
 ) {
     val folded = remember(apps) { apps.associate { it.key to fold(it.label) } }
     val q = fold(query.trim())
@@ -555,7 +555,7 @@ private fun ExpandedGroup(
     onLaunch: (AppEntry) -> Unit,
     pickUp: (AppEntry, Offset) -> Unit,
     onDragMove: (Offset) -> Unit,
-    onDrop: () -> Unit,
+    onDrop: (cancelled: Boolean) -> Unit,
 ) {
     val layer = LocalWallpaper.current
     val glass = LocalGlassStyle.current
